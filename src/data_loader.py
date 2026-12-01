@@ -294,6 +294,7 @@ def clean_chain(
 # Parquet I/O
 # ---------------------------------------------------------------------------
 def save_parquet(df: pd.DataFrame, path: Path = PARQUET_PATH) -> Path:
+    """Write ``df`` to ``path`` as Parquet (no index), creating parent directories."""
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(path, index=False, engine="pyarrow")
     logger.info("Saved %d rows to %s", len(df), path)
