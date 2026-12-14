@@ -125,7 +125,9 @@ def _render_butterfly(
     st.caption(
         "The vertical axis is clamped to a readable range; g(k) can grow "
         "very large where a fitted wing approaches zero total variance. "
-        "Exact per-slice minima are in the table below."
+        "Exact per-slice minima are in the table below. A gap in a curve "
+        "marks strikes where the fitted total variance is not positive; "
+        "g(k) is undefined there and the slice fails the check."
     )
 
     # Summary table
@@ -134,7 +136,7 @@ def _render_butterfly(
         # Compute min g(k) for display
         min_g_val = np.nan
         if label in diagnostics.butterfly_violations:
-            min_g_val = float(np.min(diagnostics.butterfly_violations[label]))
+            min_g_val = _min_defined(diagnostics.butterfly_violations[label])
         else:
             # Slice passes the butterfly check; compute min g(k) for reference
             for _, row in slice_params.iterrows():
@@ -147,7 +149,7 @@ def _render_butterfly(
                         sigma=row["sigma"],
                     )
                     g = durrleman_condition(k_grid, params)
-                    min_g_val = float(np.min(g))
+                    min_g_val = _min_defined(g)
                     break
 
         rows.append(
@@ -159,6 +161,15 @@ def _render_butterfly(
         )
     if rows:
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+
+
+def _min_defined(g: np.ndarray) -> float:
+    """Minimum of g(k) over the points where it is defined (not NaN).
+
+    Returns NaN when total variance is non-positive at every grid point.
+    """
+    defined = g[~np.isnan(g)]
+    return float(defined.min()) if defined.size else float("nan")
 
 
 def _render_calendar(
