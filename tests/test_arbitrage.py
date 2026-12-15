@@ -5,6 +5,7 @@ import pandas as pd
 
 from src.arbitrage import (
     ArbitrageDiagnostics,
+    _butterfly_penalty,
     check_butterfly_arbitrage,
     check_calendar_arbitrage,
     durrleman_condition,
@@ -26,6 +27,11 @@ _AF_PARAMS_LONG = SVIParams(a=0.08, b=0.08, rho=-0.15, m=0.0, sigma=0.20)
 
 # Pathological parameters that violate butterfly (extreme curvature)
 _VIOLATING_PARAMS = SVIParams(a=0.001, b=1.5, rho=-0.9, m=0.0, sigma=0.01)
+
+# Inside the fitter's parameter bounds, yet total variance is negative near
+# the money: w(k) = -0.02 + 0.1 * sqrt(k^2 + 0.01) <= 0 for |k| <= sqrt(0.03).
+_NEGATIVE_VARIANCE_PARAMS = SVIParams(a=-0.02, b=0.10, rho=0.0, m=0.0, sigma=0.10)
+_NEGATIVE_VARIANCE_HALF_WIDTH = float(np.sqrt(0.03))
 
 
 K_GRID = np.linspace(-0.5, 0.5, 500)
@@ -57,6 +63,14 @@ class TestDurrlemanCondition:
         g = durrleman_condition(np.array([0.0]), _AF_PARAMS)
         assert g.shape == (1,)
 
+    def test_undefined_where_total_variance_is_not_positive(self):
+        """g(k) is NaN where w(k) <= 0 and finite where w(k) > 0."""
+        g = durrleman_condition(K_GRID, _NEGATIVE_VARIANCE_PARAMS)
+        inside = np.abs(K_GRID) < _NEGATIVE_VARIANCE_HALF_WIDTH
+        assert inside.any() and not inside.all()
+        assert np.all(np.isnan(g[inside]))
+        assert np.all(np.isfinite(g[~inside]))
+
 
 # ---------------------------------------------------------------------------
 # Butterfly arbitrage check
@@ -67,6 +81,17 @@ class TestCheckButterflyArbitrage:
 
     def test_violating_fails(self):
         assert check_butterfly_arbitrage(K_GRID, _VIOLATING_PARAMS) is False
+
+    def test_negative_total_variance_fails(self):
+        """A slice whose total variance goes negative on the grid is not clean."""
+        assert check_butterfly_arbitrage(K_GRID, _NEGATIVE_VARIANCE_PARAMS) is False
+
+    def test_negative_total_variance_everywhere_fails(self):
+        """Negative total variance at every grid point still fails the check."""
+        params = SVIParams(a=-0.05, b=0.10, rho=0.0, m=0.0, sigma=0.10)
+        grid = np.linspace(-0.3, 0.3, 121)
+        assert np.all(svi_total_variance(grid, -0.05, 0.10, 0.0, 0.0, 0.10) < 0)
+        assert check_butterfly_arbitrage(grid, params) is False
 
     def test_tolerance_handling(self):
         """Tiny numerical noise should not trigger false violations."""
@@ -130,6 +155,15 @@ class TestFitSVIButterflyPenalized:
         k = np.linspace(-0.4, 0.4, n)
         w = svi_total_variance(k, params.a, params.b, params.rho, params.m, params.sigma)
         return k, w
+
+    def test_penalty_counts_negative_total_variance(self):
+        """The penalty is finite and positive when total variance is negative."""
+        penalty = _butterfly_penalty(_NEGATIVE_VARIANCE_PARAMS.to_array(), K_GRID)
+        assert np.isfinite(penalty)
+        assert penalty > 0.0
+
+    def test_penalty_is_zero_for_clean_slice(self):
+        assert _butterfly_penalty(_AF_PARAMS.to_array(), K_GRID) == 0.0
 
     def test_clean_input_passes_butterfly_check(self):
         """Returns the unconstrained fit when it already passes the butterfly check."""
@@ -221,6 +255,25 @@ class TestGenerateDiagnostics:
         )
         diag = generate_diagnostics(df)
         assert not all(diag.butterfly_free.values())
+
+    def test_detects_negative_total_variance(self):
+        """A slice with negative total variance is reported as a violation."""
+        df = pd.DataFrame(
+            [
+                {
+                    "expiry": "2026-04-01",
+                    "T": 0.25,
+                    "a": _NEGATIVE_VARIANCE_PARAMS.a,
+                    "b": _NEGATIVE_VARIANCE_PARAMS.b,
+                    "rho": _NEGATIVE_VARIANCE_PARAMS.rho,
+                    "m": _NEGATIVE_VARIANCE_PARAMS.m,
+                    "sigma": _NEGATIVE_VARIANCE_PARAMS.sigma,
+                },
+            ]
+        )
+        diag = generate_diagnostics(df)
+        assert diag.butterfly_free["2026-04-01"] is False
+        assert "2026-04-01" in diag.butterfly_violations
 
     def test_detects_calendar_violation(self):
         """Reversed variance ordering should flag calendar arb."""

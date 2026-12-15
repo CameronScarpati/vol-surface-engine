@@ -76,6 +76,11 @@ def durrleman_condition(
     between about 0.64 and 1.26, which the default [-0.5, 0.5] grid does
     not reach.
 
+    g(k) divides by the total variance w(k), so it has no value where
+    w(k) <= 0. Those points are returned as NaN. A slice with w(k) <= 0
+    is not a valid smile, and ``check_butterfly_arbitrage`` counts a NaN
+    as a failure.
+
     Parameters
     ----------
     k : np.ndarray
@@ -86,7 +91,8 @@ def durrleman_condition(
     Returns
     -------
     np.ndarray
-        Values of g(k).  Negative values indicate arbitrage.
+        Values of g(k).  Negative values indicate arbitrage, and NaN marks
+        points where the total variance is not positive.
     """
     a, b, rho, m, sigma = (
         svi_params.a,
@@ -100,14 +106,17 @@ def durrleman_condition(
     wp = svi_first_derivative(k, b, rho, m, sigma)
     wpp = svi_second_derivative(k, b, rho, m, sigma)
 
-    # Protect against w <= 0 (pathological parameterization)
-    w = np.maximum(w, 1e-14)
+    # g(k) is undefined where w <= 0. Mark those points instead of clamping
+    # w to a tiny positive number, which makes g(k) large and positive and
+    # lets a negative-variance slice pass the check.
+    defined = w > 0.0
+    w_safe = np.where(defined, w, 1.0)
 
-    term1 = (1.0 - k * wp / (2.0 * w)) ** 2
-    term2 = wp**2 / 4.0 * (1.0 / w + 0.25)
+    term1 = (1.0 - k * wp / (2.0 * w_safe)) ** 2
+    term2 = wp**2 / 4.0 * (1.0 / w_safe + 0.25)
     term3 = wpp / 2.0
 
-    return term1 - term2 + term3
+    return np.where(defined, term1 - term2 + term3, np.nan)
 
 
 def check_butterfly_arbitrage(
@@ -129,10 +138,16 @@ def check_butterfly_arbitrage(
     Returns
     -------
     bool
-        ``True`` if no butterfly arbitrage is detected.
+        ``True`` if g(k) >= ``tol`` at every grid point. A grid point with
+        non-positive total variance, where g(k) is NaN, makes this ``False``.
     """
     g = durrleman_condition(k_grid, svi_params)
-    return bool(np.all(g >= tol))
+    return _passes_durrleman(g, tol)
+
+
+def _passes_durrleman(g: np.ndarray, tol: float) -> bool:
+    """True when every g value is defined (not NaN) and at least ``tol``."""
+    return bool(np.all(~np.isnan(g) & (g >= tol)))
 
 
 # ---------------------------------------------------------------------------
@@ -216,15 +231,21 @@ def _butterfly_penalty(
     x: np.ndarray,
     k_grid: np.ndarray,
 ) -> float:
-    """Sum of squared Durrleman violations on the grid.
+    """Sum of squared Durrleman and negative-variance violations on the grid.
 
-    Returns sum( max(0, -g(k_i))^2 ) which is zero when no grid point
-    violates the Durrleman condition and positive otherwise.
+    Returns sum( max(0, -g(k_i))^2 ) + sum( max(0, -w(k_i))^2 ). The first
+    sum runs over grid points where g is defined (w > 0); the second is
+    positive where the total variance is negative, so the penalized
+    objective stays finite there and moves the fit toward positive
+    variance. The result is zero when no grid point violates the Durrleman
+    condition and none has negative total variance.
     """
     params = SVIParams.from_array(x)
     g = durrleman_condition(k_grid, params)
-    violations = np.minimum(g, 0.0)
-    return float(np.sum(violations**2))
+    w = svi_total_variance(k_grid, params.a, params.b, params.rho, params.m, params.sigma)
+    g_violations = np.minimum(np.nan_to_num(g, nan=0.0), 0.0)
+    w_violations = np.minimum(w, 0.0)
+    return float(np.sum(g_violations**2) + np.sum(w_violations**2))
 
 
 def fit_svi_butterfly_penalized(
@@ -242,7 +263,7 @@ def fit_svi_butterfly_penalized(
     Algorithm:
         1. Fit unconstrained SVI.
         2. If butterfly violations exist, re-fit with penalty
-           lambda * sum(max(0, -g(k_i))^2).
+           lambda * (sum(max(0, -g(k_i))^2) + sum(max(0, -w(k_i))^2)).
         3. Increase lambda until the check grid shows no violation, lambda
            exceeds lambda_max, or max_penalty_iters rounds have run.
 
@@ -378,7 +399,7 @@ def generate_diagnostics(
             sigma=row["sigma"],
         )
         g = durrleman_condition(k_grid, params)
-        is_free = bool(np.all(g >= -1e-10))
+        is_free = _passes_durrleman(g, -1e-10)
         diag.butterfly_free[label] = is_free
         if not is_free:
             diag.butterfly_violations[label] = g
