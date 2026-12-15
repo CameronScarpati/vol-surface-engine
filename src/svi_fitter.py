@@ -42,6 +42,7 @@ __all__ = [
     "fit_svi_slice",
     "interpolate_surface",
     "svi_first_derivative",
+    "svi_min_total_variance",
     "svi_second_derivative",
     "svi_total_variance",
 ]
@@ -104,6 +105,21 @@ def svi_total_variance(
     return a + b * (rho * dk + np.sqrt(dk**2 + sigma**2))
 
 
+def svi_min_total_variance(a: float, b: float, rho: float, sigma: float) -> float:
+    """Minimum of the SVI total variance w(k) over all k.
+
+    For b > 0, |rho| < 1 and sigma > 0 the slice is strictly convex and
+    its minimum, attained at k = m - rho * sigma / sqrt(1 - rho^2), is
+
+        a + b * sigma * sqrt(1 - rho^2)
+
+    Gatheral & Jacquier (2014), section 3.1, require this value to be
+    non-negative: it is the condition for w(k) >= 0 at every k. The value
+    does not depend on m.
+    """
+    return float(a + b * sigma * np.sqrt(1.0 - rho**2))
+
+
 def svi_first_derivative(
     k: np.ndarray | float,
     b: float,
@@ -137,8 +153,15 @@ def svi_second_derivative(
 
 
 # ---------------------------------------------------------------------------
-# Parameter bounds (Gatheral & Jacquier 2014)
+# Parameter bounds
 # ---------------------------------------------------------------------------
+# The signs follow the raw SVI domain in Gatheral & Jacquier (2014),
+# section 3.1: b >= 0, |rho| < 1, sigma > 0. The numeric limits are this
+# project's choices and do not come from the paper. A box cannot express
+# the paper's remaining condition, a + b * sigma * sqrt(1 - rho^2) >= 0,
+# which couples four parameters, so a point inside these bounds can have
+# negative total variance. fit_svi_slice checks that condition on its
+# result with svi_min_total_variance and logs a warning when it fails.
 PARAM_BOUNDS = [
     (-0.5, 0.5),  # a – variance level
     (1e-4, 2.0),  # b – slope (positive)
@@ -259,6 +282,17 @@ def fit_svi_slice(
         raise RuntimeError("SVI fitting failed: all restarts diverged")
 
     x_opt = best_result.x
+
+    # The bounds do not rule out negative total variance; check the result.
+    w_min = svi_min_total_variance(x_opt[0], x_opt[1], x_opt[2], x_opt[4])
+    if w_min < 0.0:
+        k_min = x_opt[3] - x_opt[2] * x_opt[4] / np.sqrt(1.0 - x_opt[2] ** 2)
+        logger.warning(
+            "Fitted SVI slice has negative total variance: minimum %.3e at k = %.2f "
+            "(a + b*sigma*sqrt(1 - rho^2) should be >= 0)",
+            w_min,
+            k_min,
+        )
 
     # Diagnostics
     w_fitted = svi_total_variance(k, *x_opt)

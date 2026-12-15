@@ -5,11 +5,13 @@ import pandas as pd
 import pytest
 
 from src.svi_fitter import (
+    PARAM_BOUNDS,
     SVIParams,
     fit_all_slices,
     fit_svi_slice,
     interpolate_surface,
     svi_first_derivative,
+    svi_min_total_variance,
     svi_second_derivative,
     svi_total_variance,
 )
@@ -69,6 +71,45 @@ class TestSVITotalVariance:
         k = np.linspace(-0.5, 0.5, 101)
         w = svi_total_variance(k, 0.04, 0.15, 0.0, 0.0, 0.1)
         np.testing.assert_allclose(w, w[::-1], atol=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# Minimum total variance
+# ---------------------------------------------------------------------------
+class TestSVIMinTotalVariance:
+    """The closed-form minimum of w(k) and the sign it reports."""
+
+    @pytest.mark.parametrize(
+        ("a", "b", "rho", "m", "sigma"),
+        [
+            (0.04, 0.15, -0.3, 0.0, 0.1),
+            (0.01, 0.5, 0.7, 0.2, 0.3),
+            (-0.02, 0.4, -0.9, -0.1, 0.25),
+            (0.0, 1.0, 0.0, 0.5, 0.05),
+        ],
+    )
+    def test_matches_minimum_on_a_fine_grid(self, a, b, rho, m, sigma):
+        """The formula equals the smallest w(k) found numerically."""
+        k_star = m - rho * sigma / np.sqrt(1.0 - rho**2)
+        k = np.linspace(k_star - 1.0, k_star + 1.0, 200_001)
+        w = svi_total_variance(k, a, b, rho, m, sigma)
+
+        w_min = svi_min_total_variance(a, b, rho, sigma)
+
+        assert w_min == pytest.approx(float(w.min()), abs=1e-9)
+        assert w_min == pytest.approx(
+            float(svi_total_variance(k_star, a, b, rho, m, sigma)), abs=1e-12
+        )
+
+    def test_negative_inside_the_parameter_bounds(self):
+        """The box bounds admit a slice whose total variance is negative."""
+        x = [-0.05, 0.1, 0.0, 0.0, 0.1]
+        assert all(lo <= v <= hi for v, (lo, hi) in zip(x, PARAM_BOUNDS, strict=True))
+
+        w_min = svi_min_total_variance(x[0], x[1], x[2], x[4])
+
+        assert w_min == pytest.approx(-0.04, abs=1e-12)
+        assert np.any(svi_total_variance(np.linspace(-0.5, 0.5, 500), *x) < 0)
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +224,29 @@ class TestFitSVISlice:
         fitted = fit_svi_slice(k, w)
         assert fitted.rmse < 0.005
         assert fitted.r_squared > 0.9
+
+    def test_warns_when_the_fit_has_negative_total_variance(self, caplog):
+        """Data below zero pulls the fit to a slice the model does not allow."""
+        k = np.linspace(-0.3, 0.3, 50)
+        w = svi_total_variance(k, -0.05, 0.1, 0.0, 0.0, 0.1)
+        assert np.all(w < 0)
+
+        with caplog.at_level("WARNING", logger="src.svi_fitter"):
+            params = fit_svi_slice(k, w)
+
+        assert svi_min_total_variance(params.a, params.b, params.rho, params.sigma) < 0
+        assert "negative total variance" in caplog.text
+
+    def test_no_warning_for_a_valid_smile(self, caplog):
+        """A fit to a valid smile satisfies the condition and stays quiet."""
+        k = np.linspace(-0.3, 0.3, 50)
+        w = svi_total_variance(k, *_KNOWN_PARAMS.to_array())
+
+        with caplog.at_level("WARNING", logger="src.svi_fitter"):
+            params = fit_svi_slice(k, w)
+
+        assert svi_min_total_variance(params.a, params.b, params.rho, params.sigma) > 0
+        assert "negative total variance" not in caplog.text
 
     def test_too_few_points_raises(self):
         """Need at least 5 points for 5 parameters."""
