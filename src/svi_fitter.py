@@ -162,6 +162,9 @@ def svi_second_derivative(
 # which couples four parameters, so a point inside these bounds can have
 # negative total variance. fit_svi_slice checks that condition on its
 # result with svi_min_total_variance and logs a warning when it fails.
+# It also logs a warning when a fitted parameter stops on one of these
+# bounds.
+_PARAM_NAMES = ("a", "b", "rho", "m", "sigma")
 PARAM_BOUNDS = [
     (-0.5, 0.5),  # a – variance level
     (1e-4, 2.0),  # b – slope (positive)
@@ -293,6 +296,17 @@ def fit_svi_slice(
             w_min,
             k_min,
         )
+
+    # A parameter that stops on a bound was held there by the box, so the
+    # result is the best fit inside the box and not an interior optimum.
+    on_bound = [
+        f"{name} = {value:g} ({side})"
+        for name, value, (lower, upper) in zip(_PARAM_NAMES, x_opt, PARAM_BOUNDS, strict=True)
+        for side, bound in (("lower", lower), ("upper", upper))
+        if value == bound
+    ]
+    if on_bound:
+        logger.warning("Fitted SVI parameter on its bound: %s", ", ".join(on_bound))
 
     # Diagnostics
     w_fitted = svi_total_variance(k, *x_opt)

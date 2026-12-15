@@ -248,6 +248,31 @@ class TestFitSVISlice:
         assert svi_min_total_variance(params.a, params.b, params.rho, params.sigma) > 0
         assert "negative total variance" not in caplog.text
 
+    def test_warns_when_a_parameter_stops_on_its_bound(self, caplog, monkeypatch):
+        """A box that excludes the true skew holds rho on the nearer bound."""
+        bounds = list(PARAM_BOUNDS)
+        bounds[2] = (-0.1, 0.1)
+        monkeypatch.setattr("src.svi_fitter.PARAM_BOUNDS", bounds)
+        k, w = self._generate_data(_KNOWN_PARAMS)
+        assert _KNOWN_PARAMS.rho < -0.1
+
+        with caplog.at_level("WARNING", logger="src.svi_fitter"):
+            params = fit_svi_slice(k, w)
+
+        assert params.rho == -0.1
+        assert "on its bound: rho = -0.1 (lower)" in caplog.text
+
+    def test_no_bound_warning_for_an_interior_fit(self, caplog):
+        """A fit that recovers parameters inside the box stays quiet."""
+        k, w = self._generate_data(_KNOWN_PARAMS)
+
+        with caplog.at_level("WARNING", logger="src.svi_fitter"):
+            params = fit_svi_slice(k, w)
+
+        x = params.to_array()
+        assert all(lo < v < hi for v, (lo, hi) in zip(x, PARAM_BOUNDS, strict=True))
+        assert "on its bound" not in caplog.text
+
     def test_too_few_points_raises(self):
         """Need at least 5 points for 5 parameters."""
         k = np.array([0.0, 0.1, 0.2, 0.3])
