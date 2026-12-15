@@ -20,8 +20,10 @@ Provenance of the pinned constants:
   regression case for grid handling.
 
 Tolerances: closed-form formulas are pinned to abs=1e-12 (float64
-round-off level); iterative solver outputs to abs=1e-6 (the solver's own
-convergence tolerance).
+round-off level). Implied volatilities are pinned to abs=1e-8: the Newton
+phase of the solver stops once the price error is below 1e-8, and vega is
+at least 4 on the three cases here, so the volatility error is at most
+about 2.5e-9. The error measured on these cases is below 2e-12.
 """
 
 import math
@@ -109,15 +111,15 @@ class TestImpliedVolGoldens:
 
     def test_recovers_hull_sigma(self):
         iv = implied_volatility(4.7594223928715334, 42, 40, 0.5, 0.10, 0.0, "call")
-        assert iv == pytest.approx(0.20, abs=1e-6)
+        assert iv == pytest.approx(0.20, abs=1e-8)
 
     def test_recovers_dividend_sigma(self):
         iv = implied_volatility(8.226837047454002, 100, 100, 1.0, 0.05, 0.02, "put")
-        assert iv == pytest.approx(0.25, abs=1e-6)
+        assert iv == pytest.approx(0.25, abs=1e-8)
 
     def test_recovers_deep_otm_sigma(self):
         iv = implied_volatility(0.2395482256355851, 100, 140, 0.25, 0.03, 0.0, "call")
-        assert iv == pytest.approx(0.35, abs=1e-6)
+        assert iv == pytest.approx(0.35, abs=1e-8)
 
     def test_price_below_intrinsic_is_nan(self):
         # Discounted forward intrinsic for this call is
