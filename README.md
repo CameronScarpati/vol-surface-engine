@@ -31,6 +31,8 @@ The figures below come from running the full pipeline on the bundled synthetic o
 pip install -e ".[dev]" && python scripts/generate_readme_figures.py
 ```
 
+The script rewrites the three tracked PNG files in `docs/`, and their bytes can differ from the committed ones because the matplotlib version is written into each file. To restore the committed figures, run `git checkout -- docs/`.
+
 The chain is generated from known smile and term-structure formulas with a fixed seed, which makes it a controlled testbed: the fits below recover structure that is known to be there, and the numbers say nothing about fit quality on live market data.
 
 ![Scatter of extracted implied volatilities with fitted SVI curves for the 7, 30, 180, and 365 day expiries. Short-dated smiles are steep and convex; long-dated smiles flatten out, and each fitted curve tracks its scatter closely.](docs/smile_fits.png)
@@ -141,6 +143,8 @@ python data/download.py              # default: SPY
 python data/download.py --symbol AAPL
 ```
 
+A successful download, from this script or from the dashboard's live mode, overwrites the bundled chain `data/spy_options.parquet`. The five tests in `tests/test_committed_chain.py` then stop on a file digest check until you restore it with `git checkout -- data/spy_options.parquet`.
+
 ---
 
 ## Project Structure
@@ -186,6 +190,8 @@ vol-surface-engine/
 │   ├── test_svi_fitter.py         # SVI fitter unit tests
 │   ├── test_arbitrage.py          # Arbitrage diagnostics unit tests
 │   ├── test_golden_values.py      # Golden values pinned to external references
+│   ├── test_surface.py            # build_surface when no slice can be fitted
+│   ├── test_committed_chain.py    # README figures for the bundled chain
 │   └── test_integration.py        # End-to-end pipeline tests
 ├── LICENSE
 ├── pyproject.toml
