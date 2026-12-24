@@ -59,8 +59,8 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install -r requirements.txt
 
-      - name: Generate synthetic test data
-        run: python scripts/generate_synthetic_data.py
-
       - name: Run tests
         run: python -m pytest tests/ -v --tb=short
+
+      - name: Generate synthetic test data
+        run: python scripts/generate_synthetic_data.py
