@@ -28,7 +28,7 @@ flowchart LR
 The figures below come from running the full pipeline on the bundled synthetic options chain (`data/spy_options.parquet`), so anyone can reproduce them offline with one command:
 
 ```bash
-python scripts/generate_readme_figures.py
+pip install -e ".[dev]" && python scripts/generate_readme_figures.py
 ```
 
 The chain is generated from known smile and term-structure formulas with a fixed seed, which makes it a controlled testbed: the fits below recover structure that is known to be there, and the numbers say nothing about fit quality on live market data.
