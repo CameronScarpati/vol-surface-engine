@@ -191,6 +191,7 @@ vol-surface-engine/
 │   ├── test_arbitrage.py          # Arbitrage diagnostics unit tests
 │   ├── test_golden_values.py      # Golden values pinned to external references
 │   ├── test_surface.py            # Surface construction and queries
+│   ├── test_dashboard.py          # Dashboard panels and error messages
 │   ├── test_committed_chain.py    # README figures for the bundled chain
 │   └── test_integration.py        # End-to-end pipeline tests
 ├── LICENSE

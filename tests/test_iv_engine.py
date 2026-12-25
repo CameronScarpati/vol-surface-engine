@@ -1,5 +1,7 @@
 """Tests for the Implied Volatility Engine (Phase 2)."""
 
+import itertools
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -275,3 +277,26 @@ def test_price_without_time_value_gives_nan(option_type):
 @pytest.mark.parametrize("option_type", ["call", "put"])
 def test_price_with_time_value_gives_the_true_volatility(option_type):
     assert recovered_vol(100.0, option_type) == pytest.approx(TRUE_VOL, abs=1e-8)
+
+
+def test_recovered_volatility_is_the_true_one_or_nan():
+    """Over strikes, maturities and levels: never a wrong number, sometimes none."""
+    grid = itertools.product(
+        ["call", "put"],
+        np.linspace(60.0, 140.0, 9),
+        [0.02, 0.08, 0.25, 1.0, 2.0],
+        [0.05, 0.10, 0.20, 0.40, 0.80],
+    )
+    wrong = []
+    n_recovered = 0
+    for option_type, strike, maturity, true_iv in grid:
+        price = bs_price(100.0, strike, maturity, 0.05, 0.02, true_iv, option_type)
+        iv = implied_volatility(price, 100.0, strike, maturity, 0.05, 0.02, option_type)
+        if np.isnan(iv):
+            continue
+        n_recovered += 1
+        if abs(iv - true_iv) > 0.005:
+            wrong.append((option_type, strike, maturity, true_iv, iv))
+
+    assert wrong == []
+    assert n_recovered > 300  # of 450; the others have no measurable time value
