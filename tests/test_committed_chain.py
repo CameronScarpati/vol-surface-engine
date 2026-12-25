@@ -3,11 +3,11 @@ Numbers the README quotes for the committed chain, data/spy_options.parquet.
 
 The other test modules build their own chains. This one reads the committed
 file, runs the full pipeline on it and checks the README's figures: the
-number of fitted slices, the mean R^2, and the slices with negative total
+number of fitted slices, the mean R^2, the slices with negative total
 variance with their minima, and the slices the butterfly check flags.
 
-scripts/generate_synthetic_data.py overwrites the same path, so the fixture first compares the file's SHA-256 digest with that of
-the committed version.
+scripts/generate_synthetic_data.py overwrites the same path, so the fixture first
+compares the file's SHA-256 digest with that of the committed version.
 
 Each tolerance is half a unit in the last digit the README prints, so a test
 fails when the fitted value would no longer round to the printed one.

@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import os
 import types
 from collections.abc import Callable
 from datetime import timezone
 from typing import Any
+
+# The matrices here are small, so extra OpenBLAS threads only compete for the
+# processor. numpy reads the limit when it is first imported; a value the user
+# has set is kept.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import numpy as np
 import pandas as pd

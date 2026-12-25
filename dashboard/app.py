@@ -14,6 +14,7 @@ The dashboard supports two modes:
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -22,6 +23,11 @@ if sys.version_info < (3, 10):  # noqa: UP036 - intentional guard for clear erro
         f"Python ≥ 3.10 is required (running {sys.version}). "
         "Please recreate your virtualenv with Python 3.10+."
     )
+
+# The matrices here are small, so extra OpenBLAS threads only compete for the
+# processor. numpy reads the limit when it is first imported; a value the user
+# has set is kept.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import numpy as np
 import pandas as pd
