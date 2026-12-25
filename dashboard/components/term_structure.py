@@ -142,7 +142,7 @@ def render_mispricing_table(
         st.warning("No data for mispricing analysis.")
         return
     df["abs_residual"] = df["residual"].abs()
-    df["direction"] = np.where(df["residual"] > 0, "CHEAP (under-fitted)", "RICH (over-fitted)")
+    df["direction"] = np.where(df["residual"] > 0, "RICH (above the fit)", "CHEAP (below the fit)")
     df["DTE"] = (df["T"] * 365.25).round().astype(int)
     df["bid_ask_spread"] = df["ask"] - df["bid"]
 
