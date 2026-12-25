@@ -75,6 +75,12 @@ def test_too_few_strikes_in_every_expiry():
         build_surface(chain, SPOT, RISK_FREE, DIV_YIELD)
 
 
+def test_three_exact_quotes_are_too_few():
+    """Exact prices at three strikes give valid volatilities but no slice."""
+    with pytest.raises(NoFittedSliceError, match=r"3 implied volatilities over 1 expiries"):
+        build_surface(make_chain([550, 560, 570], flat_iv), SPOT, 0.0, 0.0)
+
+
 def test_one_fitted_slice_is_enough():
     """An expiry whose solves all fail is dropped while the other one is fitted."""
     chain = make_synthetic_chain(dte_days=[30, 90], n_strikes=10)

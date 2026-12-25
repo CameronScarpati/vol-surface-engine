@@ -7,13 +7,21 @@ the table or figure the panel would show.
 from __future__ import annotations
 
 import inspect
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
 import pytest
+from streamlit.testing.v1 import AppTest
 
 from dashboard.components import delta_smile, local_vol, term_structure
+from src import data_loader
+from tests import conftest
+from tests.conftest import DIV_YIELD, RISK_FREE, make_synthetic_chain
+
+APP_PATH = Path(__file__).resolve().parent.parent / "dashboard" / "app.py"
 
 SPOT = 100.0
 
@@ -142,3 +150,20 @@ def test_short_placeholder_expiries_are_dated_their_stated_days_ahead(placeholde
 
 def test_longer_placeholder_expiries_are_dated_their_stated_days_ahead(placeholder_days):
     assert placeholder_days[2:] == [30, 60, 90, 120, 180, 270, 365]
+
+
+# ---------------------------------------------------------------------------
+# A live chain that cannot be fitted
+# ---------------------------------------------------------------------------
+def test_live_chain_with_too_few_strikes_shows_the_named_error(monkeypatch):
+    chain = make_synthetic_chain(dte_days=[30, 90], n_strikes=4)
+    options = SimpleNamespace(
+        chains=chain, spot=conftest.SPOT, risk_free=RISK_FREE, div_yield=DIV_YIELD
+    )
+    monkeypatch.setattr(data_loader, "load_options", lambda *args, **kwargs: options)
+    app = AppTest.from_file(str(APP_PATH), default_timeout=60).run()
+
+    app.sidebar.radio[0].set_value("Live (yfinance)").run()
+
+    assert not app.exception
+    assert app.error[0].value.startswith("Failed to load live data: No SVI slice could be fitted: ")
