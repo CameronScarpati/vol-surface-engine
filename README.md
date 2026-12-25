@@ -143,7 +143,7 @@ python data/download.py              # default: SPY
 python data/download.py --symbol AAPL
 ```
 
-A successful download, from this script or from the dashboard's live mode, overwrites the bundled chain `data/spy_options.parquet`. The five tests in `tests/test_committed_chain.py` then stop on a file digest check until you restore it with `git checkout -- data/spy_options.parquet`.
+A successful download, from this script or from the dashboard's live mode, is saved under `data/cache/` in a file named after the symbol, which git ignores. `load_options("AAPL")` then reads that file; `load_options("SPY")` falls back to the bundled chain when no SPY download exists. The bundled chain `data/spy_options.parquet` changes only when you run `scripts/generate_synthetic_data.py` (or `data/download.py --synthetic`), which dates a new one from today. The tests in `tests/test_committed_chain.py` then stop on a file digest check until you restore it with `git checkout -- data/spy_options.parquet`.
 
 ---
 
@@ -155,7 +155,7 @@ vol-surface-engine/
 │   └── workflows/ci.yml           # GitHub Actions CI (lint, format, types + test matrix)
 ├── data/
 │   ├── download.py                # CLI: fetch real options data
-│   └── spy_options.parquet        # Bundled synthetic chain (also the live-download cache path)
+│   └── spy_options.parquet        # Bundled synthetic chain (downloads go to data/cache/)
 ├── docs/
 │   ├── smile_fits.png             # README figure: per-expiry SVI fits
 │   ├── surface_heatmap.png        # README figure: fitted surface

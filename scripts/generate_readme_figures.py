@@ -23,7 +23,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.arbitrage import durrleman_condition
-from src.data_loader import load_options
+from src.data_loader import PARQUET_PATH, load_options
 from src.surface import build_surface
 from src.svi_fitter import SVIParams, interpolate_surface, svi_total_variance
 
@@ -206,7 +206,7 @@ def fig_durrleman(chosen, out_path):
 
 def main():
     DOCS_DIR.mkdir(exist_ok=True)
-    data = load_options(use_cache=True)
+    data = load_options(cache_path=PARQUET_PATH)
     surface = build_surface(data.chains, data.spot, data.risk_free, data.div_yield)
     chosen = _pick_expiries(surface.slice_params)
 

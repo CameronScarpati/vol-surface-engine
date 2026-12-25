@@ -2,7 +2,9 @@
 Phase 1: Options Data Pipeline
 
 Pulls SPY options chain data via yfinance, estimates risk-free rate and
-dividend yield, cleans/filters the chain, and stores to Parquet.
+dividend yield, cleans/filters the chain, and stores to Parquet, one file per
+symbol. The bundled synthetic chain is read as the fallback for SPY and never
+written here.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 import pandas as pd
@@ -20,6 +23,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "EmptyChainError",
     "OptionsData",
+    "cache_path_for",
     "clean_chain",
     "fetch_risk_free_rate",
     "load_options",
@@ -28,7 +32,9 @@ __all__ = [
 ]
 
 DEFAULT_RISK_FREE_RATE = 0.0435  # ~4.35 % 3-month T-bill (updated manually)
-PARQUET_PATH = Path(__file__).resolve().parent.parent / "data" / "spy_options.parquet"
+_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+PARQUET_PATH = _DATA_DIR / "spy_options.parquet"  # bundled synthetic chain, read only
+CACHE_DIR = _DATA_DIR / "cache"  # downloaded chains, one file per symbol
 
 # Listed options expire on New York calendar dates.
 MARKET_TIMEZONE = "America/New_York"
@@ -301,8 +307,24 @@ def clean_chain(
 # ---------------------------------------------------------------------------
 # Parquet I/O
 # ---------------------------------------------------------------------------
-def save_parquet(df: pd.DataFrame, path: Path = PARQUET_PATH) -> Path:
-    """Write ``df`` to ``path`` as Parquet (no index), creating parent directories."""
+def cache_path_for(symbol: str) -> Path:
+    """Path of the download cache for *symbol*, under ``CACHE_DIR``.
+
+    An index and its caret form (``SPX`` and ``^SPX``) share one file. Characters
+    that are not safe in a file name are percent-encoded.
+    """
+    ticker = _TICKER_ALIASES.get(symbol.upper(), symbol).upper()
+    return CACHE_DIR / f"{quote(ticker, safe='')}_options.parquet"
+
+
+def save_parquet(df: pd.DataFrame, path: Path) -> Path:
+    """Write ``df`` to ``path`` as Parquet (no index), creating parent directories.
+
+    The bundled chain is refused as a target; only
+    ``scripts/generate_synthetic_data.py`` writes it.
+    """
+    if path.resolve() == PARQUET_PATH:
+        raise ValueError(f"{PARQUET_PATH} is the bundled chain; save to another path")
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(path, index=False, engine="pyarrow")
     logger.info("Saved %d rows to %s", len(df), path)
@@ -324,18 +346,34 @@ def load_options(
     symbol: str = "SPY",
     *,
     use_cache: bool = True,
-    cache_path: Path = PARQUET_PATH,
+    cache_path: Path | None = None,
 ) -> OptionsData:
     """End-to-end: fetch, clean, cache, and return ``OptionsData``.
 
-    If *use_cache* is ``True`` and a Parquet file exists, it is loaded
-    directly (fast reload during development).
+    Parameters
+    ----------
+    symbol : str
+        Ticker to load.
+    use_cache : bool
+        If ``True``, read the symbol's cache file when it exists. For SPY the
+        bundled synthetic chain is the fallback when nothing was downloaded.
+        If ``False``, always download, and replace the symbol's cache file.
+    cache_path : Path, optional
+        File to use in place of ``cache_path_for(symbol)``, with no fallback.
+        Its contents are taken to be the chain of *symbol*.
 
-    Raises ``EmptyChainError``, and saves nothing, if no downloaded row
-    survives cleaning.
+    Raises
+    ------
+    EmptyChainError
+        If no downloaded row survives cleaning. Nothing is saved.
     """
+    if cache_path is None:
+        cache_path = cache_path_for(symbol)
+        if use_cache and symbol.upper() == "SPY" and not cache_path.exists():
+            cache_path = PARQUET_PATH
+
     if use_cache and cache_path.exists():
-        logger.info("Loading cached options data")
+        logger.info("Loading cached options data from %s", cache_path)
         df = load_parquet(cache_path)
         spot = float(df["S"].iloc[0])
         risk_free = float(df["r"].iloc[0])

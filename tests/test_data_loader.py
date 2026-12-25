@@ -260,6 +260,73 @@ def test_fetch_with_usable_rows_replaces_the_cache(cache_copy, stub_fetch):
     assert len(data_loader.load_parquet(cache_copy)) == 18
 
 
+class FetchRequestedError(Exception):
+    """Raised by the stub in place of a download."""
+
+
+@pytest.fixture
+def empty_cache(monkeypatch, tmp_path):
+    """Point the download cache at an empty directory, and return it."""
+    monkeypatch.setattr(data_loader, "CACHE_DIR", tmp_path / "cache")
+    return tmp_path / "cache"
+
+
+@pytest.fixture
+def refuse_fetch(monkeypatch):
+    """Make any download attempt raise."""
+
+    def fetch(symbol):
+        raise FetchRequestedError(symbol)
+
+    monkeypatch.setattr(data_loader, "fetch_raw_chain", fetch)
+
+
+# ---------------------------------------------------------------------------
+# One cache file per symbol
+# ---------------------------------------------------------------------------
+def test_other_symbol_does_not_get_the_bundled_spy_chain(empty_cache, refuse_fetch):
+    with pytest.raises(FetchRequestedError, match="AAPL"):
+        data_loader.load_options("AAPL")
+
+
+def test_spy_falls_back_to_the_bundled_chain(empty_cache, refuse_fetch):
+    loaded = data_loader.load_options("SPY")
+
+    bundled = data_loader.load_parquet()
+    assert loaded.chains.equals(bundled)
+    assert loaded.spot == bundled["S"].iloc[0]
+
+
+@pytest.mark.parametrize("symbol", ["AAPL", "SPY"])
+def test_download_is_cached_under_its_symbol(symbol, empty_cache, stub_fetch):
+    bundled = data_loader.PARQUET_PATH.read_bytes()
+    stub_fetch(make_raw_chain(expiry_in_30_days(), bid=1.0, ask=1.1))
+
+    data_loader.load_options(symbol, use_cache=False)
+
+    assert [path.name for path in empty_cache.iterdir()] == [f"{symbol}_options.parquet"]
+    assert data_loader.load_options(symbol).spot == SPOT
+    assert data_loader.PARQUET_PATH.read_bytes() == bundled
+
+
+@pytest.mark.parametrize("symbol", ["spx", "../../spy", "BRK/B", ".."])
+def test_cache_file_stays_in_the_cache_directory(symbol, empty_cache):
+    assert data_loader.cache_path_for(symbol).resolve().parent == empty_cache.resolve()
+
+
+def test_index_and_its_caret_form_share_a_cache_file():
+    assert data_loader.cache_path_for("SPX") == data_loader.cache_path_for("^spx")
+
+
+def test_bundled_chain_is_not_a_save_target(monkeypatch, tmp_path):
+    bundled = tmp_path / "bundled.parquet"
+    monkeypatch.setattr(data_loader, "PARQUET_PATH", bundled)
+
+    with pytest.raises(ValueError, match="is the bundled chain"):
+        save_parquet(pd.DataFrame({"strike": [100.0]}), bundled)
+    assert not bundled.exists()
+
+
 # ---------------------------------------------------------------------------
 # Days to expiry in the New York evening
 # ---------------------------------------------------------------------------

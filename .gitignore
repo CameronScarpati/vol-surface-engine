@@ -20,6 +20,7 @@ env/
 
 # Data files (large or user-generated)
 data/*.csv
+data/cache/
 
 # OS
 .DS_Store

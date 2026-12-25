@@ -9,7 +9,8 @@ Usage
 
 This script fetches live options chains via yfinance, runs IV extraction,
 SVI calibration, and arbitrage diagnostics, then caches the clean chain
-to data/spy_options.parquet for fast reload by the dashboard.
+to data/cache/, one file per symbol, for fast reload with load_options(symbol).
+With --synthetic it regenerates the bundled chain, data/spy_options.parquet.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.data_loader import PARQUET_PATH, load_options
+from src.data_loader import cache_path_for, load_options
 from src.surface import build_surface
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
@@ -63,7 +64,7 @@ def main() -> None:
     print(f"  Dividend yield: {opts.div_yield:.4f} ({opts.div_yield:.2%})")
     print(f"  Chain rows:     {len(opts.chains):,}")
     print(f"  Expiries:       {opts.chains['expiry'].nunique()}")
-    print(f"  Saved to:       {PARQUET_PATH}")
+    print(f"  Saved to:       {cache_path_for(args.symbol)}")
 
     # Run full pipeline
     print("\n  Building volatility surface ...")

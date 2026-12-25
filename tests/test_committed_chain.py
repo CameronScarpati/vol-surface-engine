@@ -6,8 +6,7 @@ file, runs the full pipeline on it and checks the README's figures: the
 number of fitted slices, the mean R^2, and the slices with negative total
 variance with their minima, and the slices the butterfly check flags.
 
-scripts/generate_synthetic_data.py and data/download.py overwrite the same
-path, so the fixture first compares the file's SHA-256 digest with that of
+scripts/generate_synthetic_data.py overwrites the same path, so the fixture first compares the file's SHA-256 digest with that of
 the committed version.
 
 Each tolerance is half a unit in the last digit the README prints, so a test
@@ -37,7 +36,7 @@ def surface() -> VolSurface:
         "`git checkout -- data/spy_options.parquet`, or update this module and "
         "the README if the committed chain changed"
     )
-    data = load_options(use_cache=True)
+    data = load_options(cache_path=PARQUET_PATH)
     return build_surface(data.chains, data.spot, data.risk_free, data.div_yield)
 
 
