@@ -18,6 +18,7 @@ import yfinance as yf
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "EmptyChainError",
     "OptionsData",
     "clean_chain",
     "fetch_risk_free_rate",
@@ -31,6 +32,10 @@ PARQUET_PATH = Path(__file__).resolve().parent.parent / "data" / "spy_options.pa
 
 # Listed options expire on New York calendar dates.
 MARKET_TIMEZONE = "America/New_York"
+
+
+class EmptyChainError(ValueError):
+    """Raised by ``load_options`` when no downloaded row survives cleaning."""
 
 
 # ---------------------------------------------------------------------------
@@ -325,6 +330,9 @@ def load_options(
 
     If *use_cache* is ``True`` and a Parquet file exists, it is loaded
     directly (fast reload during development).
+
+    Raises ``EmptyChainError``, and saves nothing, if no downloaded row
+    survives cleaning.
     """
     if use_cache and cache_path.exists():
         logger.info("Loading cached options data")
@@ -339,6 +347,12 @@ def load_options(
     div_yield = estimate_dividend_yield(ticker, spot)
 
     chains = clean_chain(raw, spot, risk_free, div_yield)
+    if chains.empty:
+        raise EmptyChainError(
+            f"None of the {len(raw)} downloaded option rows for {symbol} is usable: each one has "
+            "no volume, no open interest, no valid bid and ask, too short a maturity or a strike "
+            "too far from spot. Quotes are often empty outside market hours."
+        )
     save_parquet(chains, cache_path)
 
     return OptionsData(spot=spot, risk_free=risk_free, div_yield=div_yield, chains=chains)

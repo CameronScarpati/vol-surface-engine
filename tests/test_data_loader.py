@@ -1,6 +1,8 @@
 """Tests for the Data Pipeline (Phase 1)."""
 
+import shutil
 from datetime import timezone
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -8,6 +10,7 @@ import pytest
 
 from src import data_loader
 from src.data_loader import (
+    EmptyChainError,
     OptionsData,
     clean_chain,
     load_parquet,
@@ -210,6 +213,51 @@ def make_raw_chain(expiry: pd.Timestamp, bid: float, ask: float) -> pd.DataFrame
             for option_type in ("call", "put")
         ]
     )
+
+
+def expiry_in_30_days() -> pd.Timestamp:
+    return pd.Timestamp.now().normalize() + pd.Timedelta(days=30)
+
+
+@pytest.fixture
+def cache_copy(tmp_path):
+    """A temporary copy of the bundled chain."""
+    return shutil.copy(data_loader.PARQUET_PATH, tmp_path / "options.parquet")
+
+
+@pytest.fixture
+def stub_fetch(monkeypatch):
+    """Return a function that makes the loader fetch the given raw chain."""
+
+    def install(raw: pd.DataFrame) -> None:
+        ticker = SimpleNamespace(dividends=pd.Series(dtype=float))
+        monkeypatch.setattr(data_loader, "fetch_raw_chain", lambda symbol: (ticker, raw, SPOT))
+        monkeypatch.setattr(data_loader, "fetch_risk_free_rate", lambda: 0.04)
+
+    return install
+
+
+# ---------------------------------------------------------------------------
+# A fetch with no usable rows
+# ---------------------------------------------------------------------------
+def test_fetch_without_usable_rows_keeps_the_cache(cache_copy, stub_fetch):
+    cached = data_loader.load_parquet(cache_copy)
+    stub_fetch(make_raw_chain(expiry_in_30_days(), bid=0.0, ask=0.0))
+
+    with pytest.raises(EmptyChainError, match="None of the 18 downloaded option rows for SPY"):
+        data_loader.load_options("SPY", use_cache=False, cache_path=cache_copy)
+
+    assert len(data_loader.load_parquet(cache_copy)) == len(cached)
+
+
+def test_fetch_with_usable_rows_replaces_the_cache(cache_copy, stub_fetch):
+    stub_fetch(make_raw_chain(expiry_in_30_days(), bid=1.0, ask=1.1))
+
+    loaded = data_loader.load_options("SPY", use_cache=False, cache_path=cache_copy)
+
+    assert loaded.spot == SPOT
+    assert len(loaded.chains) == 18
+    assert len(data_loader.load_parquet(cache_copy)) == 18
 
 
 # ---------------------------------------------------------------------------

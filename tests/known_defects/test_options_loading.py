@@ -7,57 +7,10 @@ is only read or copied.
 from __future__ import annotations
 
 import contextlib
-import shutil
-from types import SimpleNamespace
 
-import pandas as pd
 import pytest
 
 from src import data_loader
-
-SPOT = 205.0
-NEW_YORK = "America/New_York"
-
-
-def make_raw_chain(expiry: pd.Timestamp, bid: float, ask: float) -> pd.DataFrame:
-    """Eighteen raw rows: strikes 200 to 208, a call and a put at each."""
-    return pd.DataFrame(
-        [
-            {
-                "expiry": expiry,
-                "strike": float(strike),
-                "option_type": option_type,
-                "bid": bid,
-                "ask": ask,
-                "volume": 10,
-                "openInterest": 10,
-            }
-            for strike in range(200, 209)
-            for option_type in ("call", "put")
-        ]
-    )
-
-
-def expiry_in_30_days() -> pd.Timestamp:
-    return pd.Timestamp.now().normalize() + pd.Timedelta(days=30)
-
-
-@pytest.fixture
-def cache_copy(tmp_path):
-    """A temporary copy of the bundled chain."""
-    return shutil.copy(data_loader.PARQUET_PATH, tmp_path / "options.parquet")
-
-
-@pytest.fixture
-def stub_fetch(monkeypatch):
-    """Return a function that makes the loader fetch the given raw chain."""
-
-    def install(raw: pd.DataFrame) -> None:
-        ticker = SimpleNamespace(dividends=pd.Series(dtype=float))
-        monkeypatch.setattr(data_loader, "fetch_raw_chain", lambda symbol: (ticker, raw, SPOT))
-        monkeypatch.setattr(data_loader, "fetch_risk_free_rate", lambda: 0.04)
-
-    return install
 
 
 class FetchRequestedError(Exception):
@@ -73,35 +26,6 @@ def refuse_fetch(monkeypatch):
 
     monkeypatch.setattr(data_loader, "fetch_raw_chain", fetch)
     monkeypatch.setattr(data_loader, "save_parquet", lambda df, path=None: path)
-
-
-# ---------------------------------------------------------------------------
-# A fetch with no usable rows
-# ---------------------------------------------------------------------------
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="when no fetched row survives cleaning, the empty chain is saved over the cached one",
-)
-def test_fetch_without_usable_rows_keeps_the_cache(cache_copy, stub_fetch):
-    cached = data_loader.load_parquet(cache_copy)
-    stub_fetch(make_raw_chain(expiry_in_30_days(), bid=0.0, ask=0.0))
-
-    # The call may report the empty chain as an error; only the file matters here.
-    with contextlib.suppress(ValueError, RuntimeError):
-        data_loader.load_options("SPY", use_cache=False, cache_path=cache_copy)
-
-    assert len(data_loader.load_parquet(cache_copy)) == len(cached)
-
-
-def test_fetch_with_usable_rows_replaces_the_cache(cache_copy, stub_fetch):
-    stub_fetch(make_raw_chain(expiry_in_30_days(), bid=1.0, ask=1.1))
-
-    loaded = data_loader.load_options("SPY", use_cache=False, cache_path=cache_copy)
-
-    assert loaded.spot == SPOT
-    assert len(loaded.chains) == 18
-    assert len(data_loader.load_parquet(cache_copy)) == 18
 
 
 # ---------------------------------------------------------------------------
