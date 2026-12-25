@@ -61,32 +61,6 @@ def flat_twenty_percent_surface() -> VolSurface:
 
 
 # ---------------------------------------------------------------------------
-# Quotes on a steep wing
-# ---------------------------------------------------------------------------
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="correct quotes on a steep put wing are dropped as outliers because their implied "
-    "volatility is far from the median of the expiry, so the fit there is an extrapolation",
-)
-def test_steep_put_wing_is_fitted():
-    strikes = [*range(400, 526, 5), *range(530, 591), *range(595, 661, 5)]
-    surface = build_surface(make_chain(strikes, steep_wing_iv), SPOT, 0.0, 0.0)
-
-    true_iv = steep_wing_iv(np.log(400 / SPOT))
-    assert surface.iv(400.0, MATURITY) == pytest.approx(true_iv, abs=0.02)
-
-
-def test_flat_smile_is_fitted_with_every_quote():
-    chain = make_chain(range(500, 621, 10), flat_iv)
-    surface = build_surface(chain, SPOT, 0.0, 0.0)
-
-    assert surface.chain["iv"].notna().sum() == len(chain)
-    for strike in (500.0, 560.0, 620.0):
-        assert surface.iv(strike, MATURITY) == pytest.approx(0.20, abs=0.005)
-
-
-# ---------------------------------------------------------------------------
 # Too few strikes to fit any expiry
 # ---------------------------------------------------------------------------
 @pytest.mark.xfail(

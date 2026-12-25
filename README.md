@@ -13,7 +13,7 @@ The Python code is split across a modular numerical engine, an interactive Strea
 ```mermaid
 flowchart LR
     data["<b>Market data</b><br/>yfinance options chains<br/>FRED 3M T-bill rate<br/>dividend yield estimate"]
-    clean["<b>Data pipeline</b><br/>volume and OI filters<br/>moneyness bounds<br/>bid-ask validation<br/>MAD outlier removal"]
+    clean["<b>Data pipeline</b><br/>volume and OI filters<br/>moneyness bounds<br/>bid-ask validation<br/>local outlier removal"]
     iv["<b>IV extraction</b><br/>Newton-Raphson<br/>Brent fallback"]
     svi["<b>SVI calibration</b><br/>multi-start L-BFGS-B<br/>per expiry slice"]
     arb["<b>Arbitrage checks</b><br/>Durrleman butterfly<br/>calendar monotonicity"]
@@ -43,9 +43,9 @@ The chain is generated from known smile and term-structure formulas with a fixed
 
 *The fitted surface, interpolated linearly in total variance between expiry slices. The color scale clips the extreme short-dated wings at the 97th percentile so the smile shape stays visible.*
 
-![Line chart of the Durrleman condition g of k for four fitted slices. All curves stay above zero except the 30 day slice, which dips slightly below zero near k equal to 0.3, where the butterfly check flags a violation.](docs/durrleman_diagnostic.png)
+![Line chart of the Durrleman condition g of k for four fitted slices. The 180 and 365 day curves stay above zero. The 30 day slice dips slightly below zero near k equal to 0.3 and the 7 day slice falls just below zero at both ends of the grid, and the butterfly check flags both.](docs/durrleman_diagnostic.png)
 
-*The butterfly diagnostic in action: g(k) for the 30-day slice dips below zero, and the check reports that violation rather than repairing the fit. On this synthetic chain the diagnostics flag butterfly violations on the four shortest slices and calendar-ordering violations on several adjacent pairs.*
+*The butterfly diagnostic in action: g(k) for the 30-day slice dips below zero, and the check reports that violation rather than repairing the fit. On this synthetic chain the diagnostics flag butterfly violations on three of the four shortest slices (7, 30 and 60 days) and calendar-ordering violations on several adjacent pairs.*
 
 ---
 
@@ -58,7 +58,7 @@ The chain is generated from known smile and term-structure formulas with a fixed
 | **Arbitrage Diagnostics** | Durrleman butterfly condition $g(k) \geq 0$; calendar-spread $\partial w / \partial T \geq 0$ | Detects static-arbitrage violations and flags them; a butterfly-penalized refit is implemented but is not enabled in the default build (the surface is arbitrage-checked, not guaranteed arbitrage-free) |
 | **Local Volatility** | Dupire (1994) via analytic SVI derivatives + finite-difference $\partial w / \partial T$; Gaussian-smoothed output | Estimates the instantaneous volatility implied by the fitted surface, masked to 0.02 to 0.80 and smoothed for display |
 | **Greeks** | Black-Scholes $\Delta$, $\Gamma$, $\nu$, $\Theta$ (call convention) on an 80-point strike grid at each fitted expiry slice | Greeks profiles across strike for every fitted expiry, rather than per-contract point estimates |
-| **Data Pipeline** | Adaptive multi-stage filtering: volume/OI, moneyness bounds, bid-ask validation, MAD-based outlier removal | Handles noisy real-world data: wide spreads flagged, stale quotes removed |
+| **Data Pipeline** | Adaptive multi-stage filtering: volume/OI, moneyness bounds, bid-ask validation, removal of quotes that stand off a curve through the neighbouring strikes | Handles noisy real-world data: wide spreads flagged, stale quotes removed |
 | **Dashboard** | 8 interactive Plotly panels in Streamlit; live + synthetic modes | Full analytical toolkit: 3D surface, smile slices, delta-space, residual heatmap, arbitrage diagnostics |
 | **Testing** | pytest; unit tests per module, golden values pinned to external references, end-to-end integration; CI on Python 3.10 to 3.13 | Round-trip IV recovery plus values computed outside the codebase (textbook Black-Scholes cases, high-precision recomputation, a known arbitrage-violating SVI slice from the literature) |
 
@@ -190,7 +190,7 @@ vol-surface-engine/
 │   ├── test_svi_fitter.py         # SVI fitter unit tests
 │   ├── test_arbitrage.py          # Arbitrage diagnostics unit tests
 │   ├── test_golden_values.py      # Golden values pinned to external references
-│   ├── test_surface.py            # build_surface when no slice can be fitted
+│   ├── test_surface.py            # Surface construction and queries
 │   ├── test_committed_chain.py    # README figures for the bundled chain
 │   └── test_integration.py        # End-to-end pipeline tests
 ├── LICENSE

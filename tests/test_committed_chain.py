@@ -4,7 +4,7 @@ Numbers the README quotes for the committed chain, data/spy_options.parquet.
 The other test modules build their own chains. This one reads the committed
 file, runs the full pipeline on it and checks the README's figures: the
 number of fitted slices, the mean R^2, and the slices with negative total
-variance with their minima.
+variance with their minima, and the slices the butterfly check flags.
 
 scripts/generate_synthetic_data.py and data/download.py overwrite the same
 path, so the fixture first compares the file's SHA-256 digest with that of
@@ -68,3 +68,12 @@ def test_slices_with_negative_total_variance(negative_minima: dict[int, float]):
 @pytest.mark.parametrize(("days", "expected"), [(180, -0.0052), (365, -0.0023)])
 def test_minimum_total_variance(negative_minima: dict[int, float], days: int, expected: float):
     assert negative_minima[days] == pytest.approx(expected, abs=5e-5)
+
+
+def test_slices_with_butterfly_violations(surface: VolSurface):
+    days = {
+        str(row["expiry"]): round(row["T"] * 365.25) for _, row in surface.slice_params.iterrows()
+    }
+    passes = surface.diagnostics.butterfly_free
+
+    assert sorted(days[expiry] for expiry in passes if not passes[expiry]) == [7, 30, 60]

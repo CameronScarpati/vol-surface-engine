@@ -97,6 +97,64 @@ class VolSurface:
         return []
 
 
+# Outlier filter: a quote is compared with a quadratic through a window of
+# consecutive strikes, and dropped when it stands off by more than
+# _OUTLIER_MULTIPLE times the typical deviation of the other quotes.
+_OUTLIER_WINDOW = 7
+_OUTLIER_MULTIPLE = 5.0
+_OUTLIER_MIN_SCALE = 0.005  # half a volatility point, so exact quotes are not over-filtered
+_MIN_STRIKES = 5  # the fewest strikes an SVI slice can be fitted to
+
+
+def _local_deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
+    """Absolute deviation of each quote from a quadratic through its neighbours.
+
+    *k* must be sorted. The window has up to ``_OUTLIER_WINDOW`` consecutive
+    quotes, centred on the quote except near the ends of the smile. Each
+    residual is divided by sqrt(1 - leverage), so a single bad quote has the
+    largest deviation in its window, ahead of the correct quotes it pulls on.
+    """
+    n = len(k)
+    size = min(_OUTLIER_WINDOW, n)
+    deviations = np.zeros(n)
+    for i in range(n):
+        start = min(max(i - size // 2, 0), n - size)
+        window = slice(start, start + size)
+        x = k[window] - k[i]
+        x = x / (np.abs(x).max() or 1.0)
+        q, _ = np.linalg.qr(np.vander(x, 3))
+        residual = iv[i] - q[i - start] @ (q.T @ iv[window])
+        freedom = 1.0 - q[i - start] @ q[i - start]
+        if freedom > 1e-6:
+            deviations[i] = abs(residual) / np.sqrt(freedom)
+    return deviations
+
+
+def _smile_outliers(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
+    """Positions of the quotes of one expiry that stand off the smile around them.
+
+    The quote with the largest local deviation is removed while that deviation
+    is more than ``_OUTLIER_MULTIPLE`` times the median deviation of the quotes
+    that would remain (at least ``_OUTLIER_MIN_SCALE``). The comparison is
+    local, so the level of a steep wing does not count against its quotes. At
+    least ``_MIN_STRIKES`` distinct strikes are always kept.
+    """
+    kept = np.argsort(k, kind="stable")
+    outliers: list[int] = []
+    while len(kept) > _MIN_STRIKES:
+        deviations = _local_deviations(k[kept], iv[kept])
+        worst = int(np.argmax(deviations))
+        rest = np.delete(kept, worst)
+        if len(np.unique(k[rest])) < _MIN_STRIKES:
+            break
+        scale = max(float(np.median(_local_deviations(k[rest], iv[rest]))), _OUTLIER_MIN_SCALE)
+        if deviations[worst] <= _OUTLIER_MULTIPLE * scale:
+            break
+        outliers.append(int(kept[worst]))
+        kept = rest
+    return np.array(outliers, dtype=int)
+
+
 def build_surface(
     chain: pd.DataFrame,
     spot: float,
@@ -152,8 +210,8 @@ def build_surface(
     # (a) Moneyness filter — remove deep ITM and far OTM options where IV
     #     extraction is unreliable.  Adaptive bounds ensure we keep at least
     #     5 valid IVs per slice for SVI fitting.
-    # (b) Per-slice outlier removal — MAD-based filter catches stale quotes
-    #     and data errors.
+    # (b) Per-slice outlier removal — drops stale quotes and data errors, which
+    #     stand off the curve through the strikes around them.
     has_iv = chain_iv["iv"].notna()
     F = chain_iv["S"] * np.exp((chain_iv["r"] - chain_iv["q"]) * chain_iv["T"])
     k = np.log(chain_iv["strike"] / F)
@@ -191,33 +249,15 @@ def build_surface(
         chain_iv.loc[too_far, "iv"] = np.nan
         logger.info("Discarded %d far-from-ATM / deep-ITM IVs", n_far)
 
-    # (b) Per-slice outlier removal using median absolute deviation.
-    #     Within each expiry, remove IVs that deviate more than 3x MAD
-    #     from the slice median.  Only remove if at least 5 IVs remain.
+    # (b) Per-slice outlier removal against the neighbouring strikes.
     n_outlier = 0
     for T_val in chain_iv["T"].unique():
-        mask = (chain_iv["T"] == T_val) & chain_iv["iv"].notna()
-        if mask.sum() < 5:
-            continue
-        iv_slice = chain_iv.loc[mask, "iv"]
-        med = iv_slice.median()
-        mad = (iv_slice - med).abs().median()
-        if mad < 0.005:
-            mad = 0.005  # floor to avoid rejecting everything
-
-        # Remove IVs too far from the slice median.
-        outlier = mask & (
-            ((chain_iv["iv"] - med).abs() > 3.0 * mad) | (chain_iv["iv"] > max(3.0 * med, 1.5))
-        )
-
-        # Don't remove outliers if it would leave fewer than 5 points
-        if mask.sum() - outlier.sum() < 5:
-            continue
-
-        n_out = outlier.sum()
-        if n_out > 0:
-            chain_iv.loc[outlier, "iv"] = np.nan
-            n_outlier += n_out
+        in_slice = np.flatnonzero((chain_iv["T"] == T_val) & chain_iv["iv"].notna())
+        outlier = in_slice[
+            _smile_outliers(k.to_numpy()[in_slice], chain_iv["iv"].to_numpy()[in_slice])
+        ]
+        chain_iv.iloc[outlier, chain_iv.columns.get_loc("iv")] = np.nan
+        n_outlier += len(outlier)
     if n_outlier > 0:
         logger.info("Discarded %d per-slice outlier IVs", n_outlier)
 
