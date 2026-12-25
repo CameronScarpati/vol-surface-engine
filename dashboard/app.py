@@ -134,7 +134,7 @@ def _generate_placeholder() -> VolSurface:
     now = pd.Timestamp.now().normalize()  # midnight today, consistent per expiry
 
     for T in T_values:
-        expiry_date = now + pd.Timedelta(days=int(T * 365.25))
+        expiry_date = now + pd.Timedelta(days=round(float(T) * 365.25))
         # Quote strikes inside a maturity-appropriate band
         moneyness_range = min(0.05 + 0.25 * np.sqrt(T), 0.35)
         n_strikes = max(15, int(40 * np.sqrt(T)))

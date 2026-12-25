@@ -6,6 +6,7 @@ the table or figure the panel would show.
 
 from __future__ import annotations
 
+import inspect
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -118,3 +119,26 @@ def test_local_vol_is_the_flat_volatility_where_total_variance_grows_evenly():
     levels = [0.04 * days / 365.25 for days in (30, 90, 180, 270, 365, 450)]
 
     assert local_vol_grid(levels) == pytest.approx(0.20, abs=0.005)
+
+
+# ---------------------------------------------------------------------------
+# Placeholder data
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def placeholder_days(monkeypatch, freeze_clock) -> list[int]:
+    """Days from today to each placeholder expiry, without fitting the surface."""
+    from dashboard import app
+
+    today = pd.Timestamp("2026-03-05", tz="America/New_York")
+    freeze_clock(app, today + pd.Timedelta(hours=12))
+    monkeypatch.setattr(app, "build_surface", lambda chain, *market: chain)
+    chain = inspect.unwrap(app._generate_placeholder)()
+    return [(expiry - today.tz_localize(None)).days for expiry in chain["expiry"].unique()]
+
+
+def test_short_placeholder_expiries_are_dated_their_stated_days_ahead(placeholder_days):
+    assert placeholder_days[:2] == [7, 14]
+
+
+def test_longer_placeholder_expiries_are_dated_their_stated_days_ahead(placeholder_days):
+    assert placeholder_days[2:] == [30, 60, 90, 120, 180, 270, 365]
