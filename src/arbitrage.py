@@ -166,9 +166,11 @@ def check_calendar_arbitrage(
     Parameters
     ----------
     slice_params_list : list[SVIParams] or pd.DataFrame
-        Slices sorted by increasing T.
+        Slices in any order if their expiry times are known, from *T_values*
+        or the ``T`` column; otherwise a list sorted by increasing T.
     T_values : np.ndarray, optional
-        Expiry times (needed if passing a list of SVIParams).
+        Expiry time of each slice, in the order the slices are given.
+        Defaults to the ``T`` column for a DataFrame.
     k_grid : np.ndarray, optional
         Log-moneyness grid; defaults to 500 points in [-0.5, 0.5].
     tol : float
@@ -184,6 +186,9 @@ def check_calendar_arbitrage(
 
     params_list = _to_params_list(slice_params_list)
 
+    # The slices are still in the order given, so this is the only sort.
+    if T_values is None and isinstance(slice_params_list, pd.DataFrame):
+        T_values = slice_params_list["T"].to_numpy()
     if T_values is not None:
         sort_idx = np.argsort(T_values)
         params_list = [params_list[i] for i in sort_idx]
@@ -206,11 +211,10 @@ def check_calendar_arbitrage(
 def _to_params_list(
     source: list[SVIParams] | pd.DataFrame,
 ) -> list[SVIParams]:
-    """Convert DataFrame rows to SVIParams list if needed."""
+    """Convert DataFrame rows to an SVIParams list if needed, keeping their order."""
     if isinstance(source, pd.DataFrame):
         params = []
-        df = source.sort_values("T").reset_index(drop=True)
-        for _, row in df.iterrows():
+        for _, row in source.iterrows():
             params.append(
                 SVIParams(
                     a=row["a"],
