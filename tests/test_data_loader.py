@@ -350,27 +350,32 @@ def test_days_to_expiry_before_midnight_utc(freeze_clock):
 # ---------------------------------------------------------------------------
 # Index symbols
 # ---------------------------------------------------------------------------
-@pytest.mark.xfail(
-    strict=True,
-    raises=RuntimeError,
-    reason="DJX is looked up as ^DJI, the Dow Jones average itself, which lists no options; the "
-    "options on one hundredth of the average are listed under ^DJX",
-)
-def test_djx_is_looked_up_where_its_options_are_listed(monkeypatch):
-    quotes = pd.DataFrame({"strike": [500.0, 505.0, 510.0]})
-    listings = {"^DJI": (50539.0, ()), "^DJX": (505.39, ("2026-03-20",))}
+# Spot price and one listed strike range per Yahoo symbol, read on 2026-12-25.
+# The S&P 500 and the Dow Jones average also have a symbol without options.
+INDEX_LISTINGS = {
+    "^SPX": (7430.93, (2200.0, 7310.0, 10000.0)),
+    "^GSPC": (7430.93, ()),
+    "^NDX": (28003.51, (7000.0, 28075.0, 40000.0)),
+    "^RUT": (2701.40, (1250.0, 2745.0, 3700.0)),
+    "^DJX": (505.39, (475.0, 507.5, 530.0)),
+    "^DJI": (50539.15, ()),
+    "^VIX": (14.82, (10.0, 29.5, 200.0)),
+}
 
-    def ticker(symbol):
-        price, expiries = listings[symbol]
+
+@pytest.mark.parametrize("symbol", sorted(data_loader._TICKER_ALIASES))
+def test_index_symbol_gives_a_spot_among_its_listed_strikes(monkeypatch, symbol):
+    def ticker(yahoo_symbol):
+        price, strikes = INDEX_LISTINGS[yahoo_symbol]
+        quotes = pd.DataFrame({"strike": strikes})
         return SimpleNamespace(
             fast_info={"lastPrice": price},
-            options=expiries,
+            options=("2027-01-15",) if strikes else (),
             option_chain=lambda expiry: SimpleNamespace(calls=quotes, puts=quotes),
         )
 
     monkeypatch.setattr(data_loader.yf, "Ticker", ticker)
 
-    _, chain, spot = data_loader.fetch_raw_chain("DJX")
+    _, chain, spot = data_loader.fetch_raw_chain(symbol)
 
-    assert spot == 505.39
-    assert chain["strike"].between(0.5 * spot, 2.0 * spot).all()
+    assert chain["strike"].min() < spot < chain["strike"].max()

@@ -133,12 +133,13 @@ def estimate_dividend_yield(ticker: yf.Ticker, spot: float) -> float:
 # ---------------------------------------------------------------------------
 # Ticker normalisation
 # ---------------------------------------------------------------------------
-# Common index symbols that yfinance expects with a caret prefix.
+# Common index symbols, each mapped to the Yahoo symbol that lists its options.
+# DJX is one hundredth of the Dow Jones average; ^DJI, the average itself, lists none.
 _TICKER_ALIASES: dict[str, str] = {
     "SPX": "^SPX",
     "NDX": "^NDX",
     "RUT": "^RUT",
-    "DJX": "^DJI",
+    "DJX": "^DJX",
     "VIX": "^VIX",
 }
 
