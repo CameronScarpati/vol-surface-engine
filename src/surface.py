@@ -27,9 +27,14 @@ from src.svi_fitter import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "NoFittedSliceError",
     "VolSurface",
     "build_surface",
 ]
+
+
+class NoFittedSliceError(ValueError):
+    """Raised by ``build_surface`` when no expiry slice can be fitted."""
 
 
 @dataclass
@@ -110,6 +115,12 @@ def build_surface(
     Returns
     -------
     VolSurface
+
+    Raises
+    ------
+    NoFittedSliceError
+        If no implied volatility could be extracted, or if every expiry was
+        skipped by the SVI fit. One fitted slice is enough to return.
     """
     logger.info("Building volatility surface (%d options)", len(chain))
 
@@ -129,6 +140,11 @@ def build_surface(
     chain_iv = compute_all_iv(chain)
     n_valid = chain_iv["iv"].notna().sum()
     logger.info("IV extraction complete: %d / %d valid", n_valid, len(chain_iv))
+    if n_valid == 0:
+        raise NoFittedSliceError(
+            "No SVI slice could be fitted: the implied-volatility solve failed for every "
+            f"out-of-the-money or at-the-money option in the chain ({len(chain_iv)} tried)"
+        )
 
     # Step 1b: discard IVs that would poison the SVI fit.
     #
@@ -208,6 +224,12 @@ def build_surface(
     # Step 2: fit SVI per slice
     slice_params = fit_all_slices(chain_iv)
     logger.info("SVI calibration complete: %d slices", len(slice_params))
+    if slice_params.empty:
+        raise NoFittedSliceError(
+            f"No SVI slice could be fitted: {chain_iv['iv'].notna().sum()} implied volatilities "
+            f"over {chain_iv['expiry'].nunique()} expiries, but every expiry was skipped for "
+            "having fewer than 5 unique strikes or a failed fit (see the logged warnings)"
+        )
 
     # Step 3: arbitrage diagnostics
     diag = generate_diagnostics(slice_params)
