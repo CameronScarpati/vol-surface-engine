@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dashboard.components import term_structure
+from dashboard.components import delta_smile, term_structure
 
 SPOT = 100.0
 
@@ -69,3 +69,29 @@ def test_option_above_the_fit_is_labelled_rich(mispricing_table):
 def test_mispricing_table_ranks_signed_residuals_by_size(mispricing_table):
     assert mispricing_table.index.tolist() == [95.0, 105.0]
     assert mispricing_table["residual"].tolist() == pytest.approx([0.03, -0.01], abs=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# Delta-space smile
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def delta_markers(monkeypatch) -> dict[str, float]:
+    """Position on the call-delta axis of each labelled vertical line."""
+    recorder = MagicMock()
+    monkeypatch.setattr(delta_smile, "st", recorder)
+    slices = make_slices([90], [0.01], b=0.01)
+    delta_smile.render_delta_smile(pd.DataFrame(), slices, SPOT, 0.0, 0.0)
+    figure = recorder.plotly_chart.call_args.args[0]
+    assert figure.layout.xaxis.title.text == "Call Delta"
+    return {note.text: note.x for note in figure.layout.annotations}
+
+
+def test_25_delta_markers_sit_at_their_call_delta(delta_markers):
+    # With no dividends a put delta of -0.25 is a call delta of 0.75.
+    positions = {"put": delta_markers["25Δ Put"], "call": delta_markers["25Δ Call"]}
+
+    assert positions == pytest.approx({"put": 0.75, "call": 0.25}, abs=0.02)
+
+
+def test_at_the_money_marker_sits_at_half(delta_markers):
+    assert delta_markers["ATM"] == pytest.approx(0.50, abs=0.02)

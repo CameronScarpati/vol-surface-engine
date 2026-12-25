@@ -84,8 +84,9 @@ def render_delta_smile(
             )
         )
 
-    # Mark standard delta pillars
-    for d_val, label in [(0.25, "25Δ Put"), (0.50, "ATM"), (0.75, "25Δ Call")]:
+    # Mark standard delta pillars. The axis is call delta, so the 25Δ put
+    # (put delta -0.25) sits near 0.75 and the 25Δ call at 0.25.
+    for d_val, label in [(0.25, "25Δ Call"), (0.50, "ATM"), (0.75, "25Δ Put")]:
         fig.add_vline(
             x=d_val,
             line_dash="dot",

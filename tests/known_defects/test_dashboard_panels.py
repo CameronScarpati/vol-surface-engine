@@ -7,13 +7,12 @@ the table or figure the panel would show.
 from __future__ import annotations
 
 import inspect
-from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from dashboard.components import delta_smile, local_vol
+from dashboard.components import local_vol
 
 SPOT = 100.0
 
@@ -31,38 +30,6 @@ def make_slices(days: list[int], levels: list[float], b: float) -> pd.DataFrame:
             "sigma": 0.1,
         }
     )
-
-
-# ---------------------------------------------------------------------------
-# Delta-space smile
-# ---------------------------------------------------------------------------
-@pytest.fixture
-def delta_markers(monkeypatch) -> dict[str, float]:
-    """Position on the call-delta axis of each labelled vertical line."""
-    recorder = MagicMock()
-    monkeypatch.setattr(delta_smile, "st", recorder)
-    slices = make_slices([90], [0.01], b=0.01)
-    delta_smile.render_delta_smile(pd.DataFrame(), slices, SPOT, 0.0, 0.0)
-    figure = recorder.plotly_chart.call_args.args[0]
-    assert figure.layout.xaxis.title.text == "Call Delta"
-    return {note.text: note.x for note in figure.layout.annotations}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="on the call-delta axis the 25-delta put marker is drawn at 0.25 and the 25-delta "
-    "call marker at 0.75, the reverse of where those options lie",
-)
-def test_25_delta_markers_sit_at_their_call_delta(delta_markers):
-    # With no dividends a put delta of -0.25 is a call delta of 0.75.
-    positions = {"put": delta_markers["25Δ Put"], "call": delta_markers["25Δ Call"]}
-
-    assert positions == pytest.approx({"put": 0.75, "call": 0.25}, abs=0.02)
-
-
-def test_at_the_money_marker_sits_at_half(delta_markers):
-    assert delta_markers["ATM"] == pytest.approx(0.50, abs=0.02)
 
 
 # ---------------------------------------------------------------------------
