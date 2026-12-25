@@ -142,7 +142,9 @@ def _compute_local_vol(
     local_vol = np.where(local_vol > 0.80, np.nan, local_vol)
     local_vol = np.where(local_vol < 0.02, np.nan, local_vol)
 
-    # Normalized-convolution Gaussian smoothing (handles NaN properly).
+    # Normalized-convolution Gaussian smoothing over the valid cells only.
+    # A cell with no valid value of its own stays NaN: the smoother would
+    # otherwise fill it with an average of its neighbours.
     # Stronger smoothing along T-axis (index 0) to tame finite-difference noise.
     valid = np.isfinite(local_vol)
     filled = np.where(valid, local_vol, 0.0)
@@ -152,7 +154,7 @@ def _compute_local_vol(
     smoothed_den = gaussian_filter(weights, sigma=sigma_smooth)
     with np.errstate(divide="ignore", invalid="ignore"):
         local_vol = np.where(
-            smoothed_den > 0.25,
+            valid & (smoothed_den > 0.25),
             smoothed_num / smoothed_den,
             np.nan,
         )

@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dashboard.components import delta_smile, term_structure
+from dashboard.components import delta_smile, local_vol, term_structure
 
 SPOT = 100.0
 
@@ -95,3 +95,26 @@ def test_25_delta_markers_sit_at_their_call_delta(delta_markers):
 
 def test_at_the_money_marker_sits_at_half(delta_markers):
     assert delta_markers["ATM"] == pytest.approx(0.50, abs=0.02)
+
+
+# ---------------------------------------------------------------------------
+# Local volatility
+# ---------------------------------------------------------------------------
+def local_vol_grid(levels: list[float]) -> np.ndarray:
+    """Local volatility on six maturities, one row per maturity."""
+    slices = make_slices([30, 90, 180, 270, 365, 450], levels, b=1e-4)
+    k_grid = np.linspace(-0.2, 0.2, 80)
+    return local_vol._compute_local_vol(k_grid, slices["T"].to_numpy(), slices, SPOT, 0.0, 0.0)[2]
+
+
+def test_local_vol_is_nan_where_total_variance_falls():
+    # Total variance falls from 180 to 365 days, so the 270-day row has no value.
+    row_270_days = local_vol_grid([0.01, 0.02, 0.03, 0.025, 0.02, 0.04])[3]
+
+    assert np.isnan(row_270_days).all()
+
+
+def test_local_vol_is_the_flat_volatility_where_total_variance_grows_evenly():
+    levels = [0.04 * days / 365.25 for days in (30, 90, 180, 270, 365, 450)]
+
+    assert local_vol_grid(levels) == pytest.approx(0.20, abs=0.005)
