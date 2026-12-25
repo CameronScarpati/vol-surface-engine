@@ -345,3 +345,32 @@ def test_days_to_expiry_in_the_new_york_evening(freeze_clock):
 
 def test_days_to_expiry_before_midnight_utc(freeze_clock):
     assert days_to_expiry_at("18:30", freeze_clock) == [7]
+
+
+# ---------------------------------------------------------------------------
+# Index symbols
+# ---------------------------------------------------------------------------
+@pytest.mark.xfail(
+    strict=True,
+    raises=RuntimeError,
+    reason="DJX is looked up as ^DJI, the Dow Jones average itself, which lists no options; the "
+    "options on one hundredth of the average are listed under ^DJX",
+)
+def test_djx_is_looked_up_where_its_options_are_listed(monkeypatch):
+    quotes = pd.DataFrame({"strike": [500.0, 505.0, 510.0]})
+    listings = {"^DJI": (50539.0, ()), "^DJX": (505.39, ("2026-03-20",))}
+
+    def ticker(symbol):
+        price, expiries = listings[symbol]
+        return SimpleNamespace(
+            fast_info={"lastPrice": price},
+            options=expiries,
+            option_chain=lambda expiry: SimpleNamespace(calls=quotes, puts=quotes),
+        )
+
+    monkeypatch.setattr(data_loader.yf, "Ticker", ticker)
+
+    _, chain, spot = data_loader.fetch_raw_chain("DJX")
+
+    assert spot == 505.39
+    assert chain["strike"].between(0.5 * spot, 2.0 * spot).all()
