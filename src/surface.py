@@ -49,12 +49,23 @@ class VolSurface:
     div_yield: float
 
     def iv(self, strike: float, T: float) -> float:
-        """Query interpolated implied volatility at (strike, T)."""
+        """Query interpolated implied volatility at (strike, T).
+
+        Between two fitted expiries, total variance is linear in T at fixed
+        log-moneyness. Before the first and after the last fitted expiry, the
+        volatility of that expiry at the same log-moneyness is held constant.
+        """
         F = self.spot * np.exp((self.risk_free - self.div_yield) * T)
-        k = np.log(strike / F)
-        w = interpolate_surface(k, T, self.slice_params)
-        w_scalar = float(np.squeeze(w))
-        return float(np.sqrt(max(w_scalar, 0.0) / T)) if T > 0 else np.nan
+        return self._fitted_iv(float(np.log(strike / F)), T)
+
+    def _fitted_iv(self, k: float, T: float) -> float:
+        """Implied volatility at log-moneyness *k*, constant beyond each end."""
+        if T <= 0:
+            return np.nan
+        fitted = self.slice_params["T"]
+        T_inside = float(np.clip(T, fitted.min(), fitted.max()))
+        w = float(np.squeeze(interpolate_surface(k, T_inside, self.slice_params)))
+        return float(np.sqrt(max(w, 0.0) / T_inside))
 
     def fitted_iv_for_chain(self) -> pd.DataFrame:
         """Add ``fitted_iv`` and ``residual`` columns to the chain."""
@@ -78,9 +89,7 @@ class VolSurface:
                 w_val = float(np.squeeze(w))
                 fitted[i] = float(np.sqrt(max(w_val, 0.0) / T)) if T > 0 else np.nan
             else:
-                w = interpolate_surface(k, T, self.slice_params)
-                w_val = float(np.squeeze(w))
-                fitted[i] = float(np.sqrt(max(w_val, 0.0) / T)) if T > 0 else np.nan
+                fitted[i] = self._fitted_iv(k, T)
 
         df["fitted_iv"] = fitted
         df["residual"] = df["iv"] - df["fitted_iv"]
