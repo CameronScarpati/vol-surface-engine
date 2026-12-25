@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src import data_loader
 from src.data_loader import (
     OptionsData,
     clean_chain,
@@ -183,3 +184,49 @@ class TestParquetIO:
     def test_load_missing_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             load_parquet(tmp_path / "nonexistent.parquet")
+
+
+# ---------------------------------------------------------------------------
+# Loading, with the network functions replaced
+# ---------------------------------------------------------------------------
+NEW_YORK = "America/New_York"
+SPOT = 205.0
+
+
+def make_raw_chain(expiry: pd.Timestamp, bid: float, ask: float) -> pd.DataFrame:
+    """Eighteen raw rows: strikes 200 to 208, a call and a put at each."""
+    return pd.DataFrame(
+        [
+            {
+                "expiry": expiry,
+                "strike": float(strike),
+                "option_type": option_type,
+                "bid": bid,
+                "ask": ask,
+                "volume": 10,
+                "openInterest": 10,
+            }
+            for strike in range(200, 209)
+            for option_type in ("call", "put")
+        ]
+    )
+
+
+# ---------------------------------------------------------------------------
+# Days to expiry in the New York evening
+# ---------------------------------------------------------------------------
+def days_to_expiry_at(clock_time: str, freeze_clock) -> list[int]:
+    """Days left, as cleaned at *clock_time*, for options expiring in 7 days."""
+    now = pd.Timestamp(f"2026-03-05 {clock_time}", tz=NEW_YORK)
+    raw = make_raw_chain(pd.Timestamp("2026-03-12"), bid=1.0, ask=1.1)
+    freeze_clock(data_loader, now)
+    cleaned = data_loader.clean_chain(raw, SPOT, 0.04, 0.0)
+    return (cleaned["T"] * 365.25).round().astype(int).unique().tolist()
+
+
+def test_days_to_expiry_in_the_new_york_evening(freeze_clock):
+    assert days_to_expiry_at("19:30", freeze_clock) == [7]
+
+
+def test_days_to_expiry_before_midnight_utc(freeze_clock):
+    assert days_to_expiry_at("18:30", freeze_clock) == [7]

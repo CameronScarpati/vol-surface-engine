@@ -127,29 +127,3 @@ def test_spy_is_served_from_the_cache(refuse_fetch):
     cached = data_loader.load_parquet()
     assert loaded.chains.equals(cached)
     assert loaded.spot == cached["S"].iloc[0]
-
-
-# ---------------------------------------------------------------------------
-# Days to expiry in the New York evening
-# ---------------------------------------------------------------------------
-def days_to_expiry_at(clock_time: str, freeze_clock) -> list[int]:
-    """Days left, as cleaned at *clock_time*, for options expiring in 7 days."""
-    now = pd.Timestamp(f"2026-03-05 {clock_time}", tz=NEW_YORK)
-    raw = make_raw_chain(pd.Timestamp("2026-03-12"), bid=1.0, ask=1.1)
-    freeze_clock(data_loader, now)
-    cleaned = data_loader.clean_chain(raw, SPOT, 0.04, 0.0)
-    return (cleaned["T"] * 365.25).round().astype(int).unique().tolist()
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="today is taken as the UTC date, so in the New York evening an option loses one day "
-    "of maturity",
-)
-def test_days_to_expiry_in_the_new_york_evening(freeze_clock):
-    assert days_to_expiry_at("19:30", freeze_clock) == [7]
-
-
-def test_days_to_expiry_before_midnight_utc(freeze_clock):
-    assert days_to_expiry_at("18:30", freeze_clock) == [7]

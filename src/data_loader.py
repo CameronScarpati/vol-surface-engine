@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import timezone
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +28,9 @@ __all__ = [
 
 DEFAULT_RISK_FREE_RATE = 0.0435  # ~4.35 % 3-month T-bill (updated manually)
 PARQUET_PATH = Path(__file__).resolve().parent.parent / "data" / "spy_options.parquet"
+
+# Listed options expire on New York calendar dates.
+MARKET_TIMEZONE = "America/New_York"
 
 
 # ---------------------------------------------------------------------------
@@ -235,9 +237,10 @@ def clean_chain(
     df["mid_price"] = (df["bid"] + df["ask"]) / 2.0
 
     # --- Time to expiry (years) -------------------------------------------
-    now = pd.Timestamp.now(tz=timezone.utc).normalize()
+    # Both dates are held as midnight UTC, so their difference is whole days.
+    today = pd.Timestamp.now(tz=MARKET_TIMEZONE).tz_localize(None).normalize().tz_localize("UTC")
     df["expiry"] = pd.to_datetime(df["expiry"], utc=True).dt.normalize()
-    df["T"] = (df["expiry"] - now).dt.days / 365.25
+    df["T"] = (df["expiry"] - today).dt.days / 365.25
 
     # --- Enrichment columns ------------------------------------------------
     df["S"] = spot
