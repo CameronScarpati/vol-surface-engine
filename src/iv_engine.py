@@ -199,16 +199,19 @@ def implied_volatility(
 
     Returns
     -------
-    float – implied volatility, or ``np.nan`` if extraction fails.
+    float – implied volatility, or ``np.nan`` if extraction fails or the
+    price exceeds its lower bound by no more than ``IV_TOL_PRICE``.
     """
     if market_price <= 0 or T <= 0 or S <= 0 or K <= 0:
         return np.nan
 
     # Intrinsic value floor check.
     # BS price at any sigma > 0 is >= intrinsic, so if market_price is
-    # below intrinsic there is no valid IV in the BS framework.
+    # below intrinsic there is no valid IV in the BS framework.  Time value
+    # within the solver's price tolerance fits a whole range of low sigmas
+    # equally well, so it does not determine an IV either.
     intrinsic = _intrinsic(S, K, T, r, q, option_type)
-    if market_price < intrinsic - 1e-8:
+    if market_price - intrinsic <= IV_TOL_PRICE:
         return np.nan
 
     sigma0 = _initial_guess(market_price, S, T)

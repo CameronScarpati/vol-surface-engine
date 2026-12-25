@@ -252,3 +252,26 @@ class TestComputeAllIV:
         result = compute_all_iv(chain)
         assert "extra_col" in result.columns
         assert (result["extra_col"] == 42).all()
+
+
+# ---------------------------------------------------------------------------
+# Prices with and without measurable time value
+# ---------------------------------------------------------------------------
+TRUE_VOL = 0.20
+
+
+def recovered_vol(strike: float, option_type: str) -> float:
+    """Price an option at the true volatility, then invert the price."""
+    price = bs_price(100.0, strike, 7 / 365.25, 0.05, 0.02, TRUE_VOL, option_type)
+    return implied_volatility(price, 100.0, strike, 7 / 365.25, 0.05, 0.02, option_type)
+
+
+@pytest.mark.parametrize("option_type", ["call", "put"])
+def test_price_without_time_value_gives_nan(option_type):
+    """At strike 80 the time value is about 1e-16, below the price tolerance."""
+    assert np.isnan(recovered_vol(80.0, option_type))
+
+
+@pytest.mark.parametrize("option_type", ["call", "put"])
+def test_price_with_time_value_gives_the_true_volatility(option_type):
+    assert recovered_vol(100.0, option_type) == pytest.approx(TRUE_VOL, abs=1e-8)
