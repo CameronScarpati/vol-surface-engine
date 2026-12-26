@@ -14,7 +14,12 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from dashboard.components.helpers import ACCENT, ACCENT_WARM, compute_chain_fitted_iv
+from dashboard.components.helpers import (
+    ACCENT,
+    ACCENT_WARM,
+    compute_chain_fitted_iv,
+    forward_price,
+)
 from src.svi_fitter import svi_total_variance
 
 
@@ -58,8 +63,9 @@ def render_term_structure(
         slice_data = chain[np.isclose(chain["T"], T, atol=1e-6)]
         if slice_data.empty:
             continue
-        # Closest to ATM
-        atm_row = slice_data.iloc[(slice_data["strike"] - slice_data["S"]).abs().argsort()[:3]]
+        # Closest to the forward, where the fitted line is read (k = 0)
+        forward = forward_price(slice_data["S"], slice_data["r"], slice_data["q"], T)
+        atm_row = slice_data.iloc[(slice_data["strike"] - forward).abs().argsort()[:3]]
         mean_iv = atm_row["iv"].dropna().mean()
         if np.isfinite(mean_iv):
             market_atm.append(mean_iv)

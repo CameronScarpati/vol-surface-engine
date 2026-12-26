@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from plotly.colors import sample_colorscale
 
 from src.svi_fitter import svi_total_variance
 
@@ -37,13 +38,17 @@ BLUES_SCALE = [[i / (len(BLUE_RAMP) - 1), c] for i, c in enumerate(BLUE_RAMP)]
 
 def expiry_line_colors(n: int) -> list[str]:
     """Ordered colors for a family of expiry lines, light for the
-    shortest maturity through dark for the longest, sampled from the
-    visible part of the blue ramp."""
+    shortest maturity through dark for the longest, spread evenly over
+    the part of the blue ramp that is visible on the white page."""
     if n <= 1:
         return [ACCENT]
-    lo, hi = 1, len(BLUE_RAMP) - 1  # skip the lightest step on white
-    idx = [lo + (hi - lo) * i / (n - 1) for i in range(n)]
-    return [BLUE_RAMP[round(i)] for i in idx]
+    lo = 3 / (len(BLUE_RAMP) - 1)  # the lighter steps fade into white
+    return sample_colorscale(BLUES_SCALE, [lo + (1 - lo) * i / (n - 1) for i in range(n)])
+
+
+def expiry_line_dash(i: int) -> str:
+    """Dash style of the i-th expiry line, so neighbours differ in more than shade."""
+    return ("solid", "dash", "dot")[i % 3]
 
 
 def forward_price(S: float, r: float, q: float, T: float) -> float:
@@ -100,8 +105,7 @@ def compute_chain_fitted_iv(
 ) -> pd.DataFrame:
     """Add ``fitted_iv`` and ``residual`` columns to a chain with IV data.
 
-    This is the vectorized version of the pattern repeated in
-    residual_heatmap.py, term_structure.py, and surface.py.
+    Row by row, shared by residual_heatmap.py and term_structure.py.
     """
     df = chain.dropna(subset=["iv"]).copy()
     if df.empty or slice_params.empty:

@@ -25,7 +25,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from scipy.ndimage import gaussian_filter
 
-from dashboard.components.helpers import BLUES_SCALE, expiry_line_colors
+from dashboard.components.helpers import BLUES_SCALE, expiry_line_colors, expiry_line_dash
 from src.svi_fitter import (
     svi_first_derivative,
     svi_second_derivative,
@@ -257,7 +257,9 @@ def render_local_vol(
                         y=local_vol[i, valid],
                         mode="lines",
                         name=f"{dte}d",
-                        line=dict(width=2, color=line_colors[color_i]),
+                        line=dict(
+                            width=2, color=line_colors[color_i], dash=expiry_line_dash(color_i)
+                        ),
                     )
                 )
 

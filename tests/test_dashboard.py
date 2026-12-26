@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Iterator
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -20,8 +21,12 @@ from scipy.stats import norm
 from streamlit.testing.v1 import AppTest
 
 from dashboard.components import (
+    arbitrage_diag,
     delta_smile,
+    greeks,
     local_vol,
+    residual_heatmap,
+    surface_3d,
     term_structure,
 )
 from src import data_loader
@@ -86,6 +91,103 @@ def record(monkeypatch) -> Callable[..., MagicMock]:
         return recorder
 
     return install
+
+
+# ---------------------------------------------------------------------------
+# Lines of the expiry charts
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("n_lines", [2, 9, 20])
+@pytest.mark.parametrize("module", [delta_smile, greeks, local_vol, arbitrage_diag])
+def test_expiry_lines_differ_in_color_and_neighbours_in_dash(record, module, n_lines):
+    slices = make_skewed_slices([30 * (i + 1) for i in range(n_lines)])
+    recorder = record(module)
+    if module is arbitrage_diag:
+        diagnostics = SimpleNamespace(butterfly_free={}, butterfly_violations={})
+        arbitrage_diag._render_butterfly(slices, diagnostics)
+    else:
+        render = {
+            delta_smile: delta_smile.render_delta_smile,
+            greeks: greeks.render_greeks,
+            local_vol: local_vol.render_local_vol,
+        }[module]
+        render(pd.DataFrame({"strike": [80.0, 120.0]}), slices, SPOT, 0.0, 0.0)
+
+    lines = [trace.line for trace in recorder.plotly_chart.call_args.args[0].data]
+
+    # The local volatility chart shows eight expiries at most.
+    assert len(lines) == (min(n_lines, 8) if module is local_vol else n_lines)
+    assert len({line.color for line in lines}) == len(lines)
+    dashes = [line.dash for line in lines]
+    assert all(a != b for a, b in pairwise(dashes))
+
+
+# ---------------------------------------------------------------------------
+# 3D surface
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("view", ["SVI-fitted", "Market IV", "Residual (Market − Fitted)"])
+def test_every_point_lies_inside_the_vertical_axis(record, view):
+    slices = make_skewed_slices([30, 90, 180])
+    k = np.linspace(-0.2, 0.2, 21)
+    chain = pd.concat(
+        pd.DataFrame({"strike": SPOT * np.exp(k), "iv": fitted_iv(slices, i, k), "T": T})
+        for i, T in enumerate(slices["T"])
+    ).reset_index(drop=True)
+    chain.loc[0, "iv"] = 1.5
+    recorder = record(surface_3d, choice=view)
+
+    surface_3d.render_surface_3d(chain, slices, SPOT, 0.0, 0.0)
+
+    figure = recorder.plotly_chart.call_args.args[0]
+    lo, hi = figure.layout.scene.zaxis.range
+    for trace in figure.data:
+        z = np.asarray(trace.z, dtype=float)
+        assert lo < np.nanmin(z) and np.nanmax(z) < hi
+
+
+# ---------------------------------------------------------------------------
+# Residual heatmap
+# ---------------------------------------------------------------------------
+def test_heatmap_cell_shows_its_largest_residual(record):
+    T = 90 / 365.25
+    chain = pd.DataFrame(
+        {"strike": 100.0, "iv": [0.21, 0.17, 0.22], "S": SPOT, "r": 0.0, "q": 0.0, "T": T}
+    )
+    recorder = record(residual_heatmap)
+    slices = make_slices([90], [0.04 * T], b=1e-9)
+
+    residual_heatmap.render_residual_heatmap(chain, slices, SPOT, 0.0, 0.0)
+
+    heatmap = recorder.plotly_chart.call_args.args[0].data[0]
+    assert np.asarray(heatmap.z) == pytest.approx(np.array([[-0.03]]), abs=1e-6)
+    assert "Largest residual" in heatmap.hovertemplate
+
+
+# ---------------------------------------------------------------------------
+# Term structure
+# ---------------------------------------------------------------------------
+def test_market_atm_markers_lie_on_the_line_of_an_exact_fit(record):
+    r, q = 0.05, 0.0
+    slices = make_skewed_slices([180, 365])
+    strikes = np.arange(80.0, 121.0)
+    chain = pd.concat(
+        pd.DataFrame(
+            {
+                "strike": strikes,
+                "iv": fitted_iv(slices, i, np.log(strikes / SPOT) - (r - q) * T),
+                "S": SPOT,
+                "r": r,
+                "q": q,
+                "T": T,
+            }
+        )
+        for i, T in enumerate(slices["T"])
+    )
+    recorder = record(term_structure)
+
+    term_structure.render_term_structure(chain, slices)
+
+    line, markers = recorder.plotly_chart.call_args_list[0].args[0].data
+    assert list(markers.y) == pytest.approx(list(line.y), abs=0.002)
 
 
 # ---------------------------------------------------------------------------

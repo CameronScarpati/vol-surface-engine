@@ -15,7 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm
 
-from dashboard.components.helpers import expiry_line_colors
+from dashboard.components.helpers import expiry_line_colors, expiry_line_dash
 from src.svi_fitter import svi_total_variance
 
 
@@ -105,7 +105,7 @@ def render_delta_smile(
                 y=iv[mask],
                 mode="lines",
                 name=f"{dte}d",
-                line=dict(width=2, color=line_colors[trace_i]),
+                line=dict(width=2, color=line_colors[trace_i], dash=expiry_line_dash(trace_i)),
                 hovertemplate=("Delta: %{x:.2f}<br>IV: %{y:.2%}<extra></extra>"),
             )
         )

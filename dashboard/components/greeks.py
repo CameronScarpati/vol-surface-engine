@@ -15,7 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm
 
-from dashboard.components.helpers import BLUES_SCALE, expiry_line_colors
+from dashboard.components.helpers import BLUES_SCALE, expiry_line_colors, expiry_line_dash
 from src.svi_fitter import svi_total_variance
 
 
@@ -160,7 +160,7 @@ def render_greeks(
                 y=greek_grid[i, :],
                 mode="lines",
                 name=f"{dte}d",
-                line=dict(width=2, color=line_colors[i]),
+                line=dict(width=2, color=line_colors[i], dash=expiry_line_dash(i)),
             )
         )
 
