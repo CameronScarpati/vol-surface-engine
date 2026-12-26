@@ -179,6 +179,32 @@ def test_two_bad_neighbours_on_a_steep_smile_are_dropped(per_strike):
     assert dropped == pairs
 
 
+@pytest.mark.parametrize("error", [0.08, 0.20])
+def test_two_bad_neighbours_among_twelve_strikes_are_dropped(error):
+    """The strike at the money has a call and a put; both of its neighbours are tried."""
+    strikes = np.array(sorted([*range(420, 641, 20), SPOT]))
+    k = np.log(strikes / SPOT)
+    smile = 0.18 - 0.45 * k + 1.2 * k**2
+
+    pairs = [(low, low + 20) for low in range(420, 621, 20) if SPOT not in (low, low + 20)]
+    dropped = [strikes[_smile_outliers(k, smile + error * np.isin(strikes, p))] for p in pairs]
+
+    assert [tuple(sorted(quotes)) for quotes in dropped] == pairs
+
+
+@pytest.mark.parametrize(("n_strikes", "rise"), [(6, 0.8), (8, 0.6)])
+def test_two_quotes_at_each_of_few_strikes_are_kept(n_strikes, rise):
+    """The put wing rises steeply, with noise of 0.2 volatility points."""
+    k = np.repeat(np.linspace(-0.30, 0.15, n_strikes), 2)
+    smile = 0.20 + np.where(k < 0, rise * (np.abs(k) / 0.35) ** 1.4, 0.25 * k)
+    dropped = []
+    for seed in range(20):
+        noise = np.random.default_rng(seed).normal(0.0, 0.002, len(k))
+        dropped += _smile_outliers(k, smile + noise).tolist()
+
+    assert dropped == []
+
+
 @pytest.mark.parametrize("per_strike", [1, 2, 4])
 def test_quotes_at_one_strike_are_judged_against_the_other_strikes(per_strike):
     k = np.repeat(np.log(np.arange(540, 581) / SPOT), per_strike)

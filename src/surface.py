@@ -117,7 +117,9 @@ _WINDOW_STRIKES = 5  # a quadratic passes through any three strikes, and two quo
 _OUTLIER_MULTIPLE = 5.0
 _OUTLIER_MIN_SCALE = 0.004  # 0.4 volatility points, so exact quotes are not over-filtered
 _MIN_STRIKES = 5  # the fewest strikes an SVI slice can be fitted to
-_TRIM_MIN_QUOTES = 10  # from this many quotes on, two bad ones per window are allowed for
+# Two bad quotes per window are allowed for from this many quotes and strikes on:
+_TRIM_MIN_QUOTES = 10
+_TRIM_MIN_STRIKES = 9
 
 
 def _windows(k: np.ndarray, iv: np.ndarray) -> Iterator[tuple[int, np.ndarray, np.ndarray]]:
@@ -160,11 +162,6 @@ def _local_deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     return deviations
 
 
-def _typical_deviation(k: np.ndarray, iv: np.ndarray) -> float:
-    """Median local deviation, at least ``_OUTLIER_MIN_SCALE``."""
-    return max(float(np.median(_local_deviations(k, iv))), _OUTLIER_MIN_SCALE)
-
-
 @cache
 def _all_but_two(n: int) -> np.ndarray:
     """Every choice of n - 2 of n rows, one per line."""
@@ -190,6 +187,17 @@ def _trimmed_deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     return deviations
 
 
+def _deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
+    """Trimmed deviations if there are enough quotes and strikes, local ones if not."""
+    enough = len(k) >= _TRIM_MIN_QUOTES and len(np.unique(k)) >= _TRIM_MIN_STRIKES
+    return _trimmed_deviations(k, iv) if enough else _local_deviations(k, iv)
+
+
+def _typical(deviations: np.ndarray) -> float:
+    """The median of *deviations*, at least ``_OUTLIER_MIN_SCALE``."""
+    return max(float(np.median(deviations)), _OUTLIER_MIN_SCALE)
+
+
 def _smile_outliers(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     """Positions of the quotes of one expiry that stand off the smile around them.
 
@@ -198,30 +206,33 @@ def _smile_outliers(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     remain. The comparison is local, so the level of a steep wing does not count
     against its quotes. At least ``_MIN_STRIKES`` distinct strikes are always kept.
 
-    From ``_TRIM_MIN_QUOTES`` quotes on, the deviations allow for two bad quotes
-    side by side. Three bad neighbours can still be missed.
+    From ``_TRIM_MIN_QUOTES`` quotes at ``_TRIM_MIN_STRIKES`` strikes on, the
+    deviations allow for two bad quotes side by side. Three bad neighbours can
+    still be missed. On an expiry with few strikes, so can two, and a correct quote
+    at the end of a sharply curved smile can be dropped.
     """
     order = np.argsort(k, kind="stable")
-    kept = order
+    if len(np.unique(k)) < _MIN_STRIKES:
+        return np.array([], dtype=int)
+    kept, deviations = order, _deviations(k[order], iv[order])
     outliers: list[int] = []
-    while len(np.unique(k[kept])) >= _MIN_STRIKES:
-        measure = _trimmed_deviations if len(kept) >= _TRIM_MIN_QUOTES else _local_deviations
-        deviations = measure(k[kept], iv[kept])
+    while True:
         worst = int(np.argmax(deviations))
         rest = np.delete(kept, worst)
         if len(np.unique(k[rest])) < _MIN_STRIKES:
             break
-        if deviations[worst] <= _OUTLIER_MULTIPLE * _typical_deviation(k[rest], iv[rest]):
+        remaining = _deviations(k[rest], iv[rest])
+        if deviations[worst] <= _OUTLIER_MULTIPLE * _typical(remaining):
             break
         outliers.append(int(kept[worst]))
-        kept = rest
+        kept, deviations = rest, remaining
 
     # The trimmed curve also sets some correct quotes aside. One comes back when it
     # lies near the curve through all the quotes that are left around it.
     for quote in outliers[::-1]:
         trial = order[np.isin(order, [*kept, quote])]
         deviation = _local_deviations(k[trial], iv[trial])[trial == quote].item()
-        if deviation <= _OUTLIER_MULTIPLE * _typical_deviation(k[kept], iv[kept]):
+        if deviation <= _OUTLIER_MULTIPLE * _typical(_local_deviations(k[kept], iv[kept])):
             outliers.remove(quote)
             kept = trial
     return np.array(outliers, dtype=int)
