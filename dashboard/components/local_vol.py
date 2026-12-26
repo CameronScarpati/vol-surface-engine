@@ -227,12 +227,12 @@ def render_local_vol(
         quoted_k,
     )
 
-    valid_vals = local_vol[np.isfinite(local_vol)]
-    if len(valid_vals) == 0:
-        st.warning("Local vol computation produced no valid values.")
+    drawn = np.isfinite(local_vol)
+    if not (drawn[:, 1:] & drawn[:, :-1]).any():  # a single cell draws no line
+        st.warning("Local vol computation produced no values to draw.")
         return
 
-    z_max = min(float(np.percentile(valid_vals, 97)) * 1.3, 0.80)
+    z_max = min(float(np.percentile(local_vol[drawn], 97)) * 1.3, 0.80)
     z_max = max(z_max, 0.10)
 
     col_3d, col_slice = st.columns([3, 2])

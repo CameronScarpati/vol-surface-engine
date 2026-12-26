@@ -78,6 +78,7 @@ def render_delta_smile(
     sorted_sp = slice_params.sort_values("T")
 
     fig = go.Figure()
+    left_out = []
 
     line_colors = expiry_line_colors(len(sorted_sp))
     for trace_i, (_, row) in enumerate(sorted_sp.iterrows()):
@@ -99,6 +100,7 @@ def render_delta_smile(
         # Filter to reasonable delta range [0.05, 0.95]
         mask = (delta >= 0.05) & (delta <= 0.95)
         if mask.sum() < 5:
+            left_out.append(f"{dte}d")
             continue
 
         fig.add_trace(
@@ -135,7 +137,10 @@ def render_delta_smile(
         legend=dict(font=dict(size=10)),
     )
 
-    st.plotly_chart(fig, width="stretch")
+    if left_out:
+        st.caption(f"Expiries left out, quotes outside 5 to 95 delta: {', '.join(left_out)}.")
+    if fig.data:
+        st.plotly_chart(fig, width="stretch")
 
     # Skew metrics table
     st.markdown("**Skew & Convexity Metrics**")

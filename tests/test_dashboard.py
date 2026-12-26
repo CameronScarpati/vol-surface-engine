@@ -400,6 +400,21 @@ def test_delta_smile_is_drawn_over_the_quoted_strikes(record):
         assert (np.diff(line.x) < 0.0).all()
 
 
+@pytest.mark.parametrize(("far_quotes", "lines"), [(["30d"], 1), (["30d", "90d"], 0)])
+def test_delta_smile_names_the_expiries_it_cannot_draw(record, far_quotes, lines):
+    recorder = record(delta_smile)
+    slices = make_skewed_slices([30, 90])
+    chain = make_quotes(slices, k_max=0.15)
+    for T in slices["T"].iloc[: len(far_quotes)]:
+        chain.loc[chain["T"] == T, "strike"] = [SPOT * 0.55, SPOT * 0.65]
+
+    delta_smile.render_delta_smile(chain, slices, SPOT, 0.0, 0.0)
+
+    assert recorder.caption.call_args_list[0].args[0].endswith(f": {', '.join(far_quotes)}.")
+    assert sum(len(call.args[0].data) for call in recorder.plotly_chart.call_args_list) == lines
+    assert recorder.plotly_chart.called == bool(lines)
+
+
 def test_greeks_are_drawn_over_the_quoted_strikes(record):
     recorder = record(greeks)
     slices = make_steep_wing_slices()
@@ -436,6 +451,19 @@ def test_local_vol_is_blank_beyond_the_quotes_it_is_computed_from(record):
     # The 90-day row reads the 30-day slice for its slope in maturity.
     assert max(widest[:2]) <= 0.1
     assert widest[2:] == pytest.approx([0.2, 0.2])
+
+
+def test_local_vol_warns_when_only_single_cells_are_left(record):
+    recorder = record(local_vol)
+    slices = make_skewed_slices([60, 120])
+    chain = make_quotes(slices)
+    # The grid has one point between these two quotes.
+    chain.loc[chain["T"] == slices["T"].iloc[0], "strike"] = [SPOT * 1.001, SPOT * 1.004]
+
+    local_vol.render_local_vol(chain, slices, SPOT, 0.0, 0.0)
+
+    recorder.warning.assert_called_once()
+    recorder.plotly_chart.assert_not_called()
 
 
 def test_blanking_beyond_the_quotes_leaves_the_other_cells_as_they_are():
