@@ -174,8 +174,7 @@ def test_undefined_r_squared_is_shown_as_a_dash(record):
 
     smile_slice.render_smile_slices(chain, slices, SPOT, 0.0, 0.0)
 
-    shown = dict(call.args for call in recorder.metric.call_args_list)
-    assert shown["R²"] == "-"
+    assert "R² -  \n" in recorder.markdown.call_args.args[0]
 
 
 # ---------------------------------------------------------------------------
@@ -435,10 +434,11 @@ def test_page_names_the_expiries_left_out_of_local_volatility(demo_page):
     assert any("7d, 14d" in caption.value for caption in demo_page.caption)
 
 
-def test_fit_metrics_name_their_units(demo_page):
-    labels = [metric.label for metric in demo_page.metric]
+def test_fit_quality_names_its_unit(demo_page):
+    texts = [text.value for text in demo_page.markdown if "RMSE" in text.value]
 
-    assert labels[-3:] == ["R²", "RMSE (variance)", "Max |error| (variance)"]
+    assert len(texts) == 1
+    assert texts[0].startswith("**Fit in total variance**  \nR² 0.9")
 
 
 # ---------------------------------------------------------------------------

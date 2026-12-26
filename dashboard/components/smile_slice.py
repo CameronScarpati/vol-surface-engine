@@ -140,9 +140,11 @@ def render_smile_slices(
 
     st.plotly_chart(fig, width="stretch")
 
-    # Fit quality metrics
-    cols = st.columns(3)
-    r_squared = sp["r_squared"]
-    cols[0].metric("R²", f"{r_squared:.6f}" if np.isfinite(r_squared) else "-")
-    cols[1].metric("RMSE (variance)", f"{sp['rmse']:.2e}")
-    cols[2].metric("Max |error| (variance)", f"{sp['max_abs_error']:.2e}")
+    # Fit quality, one value per line: the panel is too narrow for st.metric
+    r_squared = f"{sp['r_squared']:.6f}" if np.isfinite(sp["r_squared"]) else "-"
+    st.markdown(
+        "**Fit in total variance**  \n"
+        f"R² {r_squared}  \n"
+        f"RMSE {sp['rmse']:.2e}  \n"
+        f"Largest error {sp['max_abs_error']:.2e}"
+    )

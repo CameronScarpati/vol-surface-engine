@@ -259,7 +259,7 @@ def main() -> None:
         avg_r2 = sp["r_squared"].mean()
         avg_rmse = sp["rmse"].mean()
         col5.metric("Avg R²", f"{avg_r2:.4f}")
-        col6.metric("Avg RMSE", f"{avg_rmse:.2e}")
+        col6.metric("Avg RMSE", f"{avg_rmse:.1e}")
 
     st.markdown("---")
 
@@ -353,8 +353,9 @@ def main() -> None:
         st.caption(
             "**Local volatility (Dupire).** σ_loc(K, T) computed from the fitted "
             "implied volatility surface via Dupire's formula. A cell is blank where "
-            "total variance falls with maturity, where the Durrleman g(k) is at most 0.01, or "
-            "where the value lies outside 0.02 to 0.80. The result is "
+            "total variance falls with maturity, where the Durrleman g(k) is at most 0.01, "
+            "where the value lies outside 0.02 to 0.80, or where at least three "
+            "quarters of the cells around it are blank. The result is "
             "Gaussian-smoothed, so this is a display estimate of the "
             "instantaneous volatility the fitted surface implies."
         )
@@ -366,8 +367,8 @@ def main() -> None:
             "**Arbitrage diagnostics.** Static no-arbitrage conditions checked "
             "across the surface. *Butterfly arbitrage* is checked via the "
             "Durrleman (2004) condition, which requires the risk-neutral density "
-            "to be non-negative at every strike. *Calendar-spread arbitrage* "
-            "ensures total variance is non-decreasing in time to expiry."
+            "to be non-negative at every strike. *Calendar-spread arbitrage* is "
+            "checked by requiring that total variance does not fall with time to expiry."
         )
         render_arbitrage_diagnostics(sp, surface.diagnostics)
 
