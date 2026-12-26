@@ -7,7 +7,7 @@ Usage
     python scripts/plot_iv_smiles.py --fresh   # re-downloads from yfinance
 
 Generates ``plots/iv_smiles.html`` (interactive Plotly) and
-``plots/iv_smiles.png`` (static image for README).
+``plots/iv_smiles.png`` (static image; needs the kaleido package).
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from src.data_loader import load_options
+from src.data_loader import cache_path_for, load_options
 from src.iv_engine import compute_all_iv
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
@@ -97,8 +97,11 @@ def main(fresh: bool = False) -> None:
         fig.update_xaxes(title_text="Strike", row=row, col=col)
         fig.update_yaxes(title_text="IV", row=row, col=col)
 
+    # Without a downloaded SPY chain, load_options reads the bundled one.
+    downloaded = fresh or cache_path_for("SPY").exists()
+    source = "SPY" if downloaded else "bundled synthetic chain"
     fig.update_layout(
-        title_text=f"Raw IV Smiles — SPY (spot={opts.spot:.2f})",
+        title_text=f"Raw IV Smiles — {source} (spot={opts.spot:.2f})",
         height=350 * nrows,
         width=1100,
         template="plotly_white",
@@ -113,8 +116,8 @@ def main(fresh: bool = False) -> None:
         png_path = PLOT_DIR / "iv_smiles.png"
         fig.write_image(str(png_path), scale=2)
         logger.info("Saved static image to %s", png_path)
-    except Exception:
-        logger.warning("Could not write PNG (kaleido not installed); HTML is fine.")
+    except Exception as exc:
+        logger.warning("Could not write PNG (%s); HTML is fine.", exc)
 
 
 if __name__ == "__main__":
