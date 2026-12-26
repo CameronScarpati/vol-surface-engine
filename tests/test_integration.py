@@ -3,8 +3,7 @@ Integration tests covering the full pipeline:
 
     data (synthetic) -> IV extraction -> SVI calibration -> arbitrage diagnostics -> surface queries
 
-These tests verify that all phases (built by separate sessions) work together
-correctly as an end-to-end system.
+These tests verify that all stages work together as an end-to-end system.
 """
 
 from __future__ import annotations

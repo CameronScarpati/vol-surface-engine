@@ -69,7 +69,7 @@ The chain is generated from known smile and term-structure formulas with a fixed
 <details>
 <summary><strong>Implied Volatility Extraction</strong></summary>
 
-IV is extracted from market mid-prices using Newton-Raphson root-finding on the Black-Scholes pricing function with continuous dividend yield:
+IV is extracted from market mid-prices by root-finding on the Black-Scholes pricing function with continuous dividend yield, with Newton-Raphson first and Brent's method where it fails:
 
 $$C = S e^{-qT} N(d_1) - K e^{-rT} N(d_2)$$
 
@@ -109,7 +109,7 @@ The fitted SVI surface is used to extract Dupire (1994) local volatility. In the
 
 $$\sigma_{\text{loc}}^2(K,T) = \frac{\partial w / \partial T}{\left(1 - \frac{k w'}{2w}\right)^2 - \frac{(w')^2}{4}\left(\frac{1}{w} + \frac{1}{4}\right) + \frac{w''}{2}}$$
 
-where the numerator uses finite differences across SVI slices and the denominator uses analytical SVI derivatives. The dashboard leaves a cell blank under any of three rules: total variance falls with maturity there, $g(k)$ is at most 0.01, or the local volatility lies outside 0.02 to 0.80. Expiries that are too short or too close together are left out and named on the page. A Gaussian smooth is then applied, so the plotted surface is a display estimate rather than the exact Dupire solution.
+where the numerator uses finite differences across SVI slices and the denominator uses analytical SVI derivatives. The dashboard leaves a cell blank under any of four rules: total variance falls with maturity there, $g(k)$ is at most 0.01, the local volatility lies outside 0.02 to 0.80, or the first three rules blank at least three quarters of the cells around it. Expiries that are too short or too close together are left out and named on the page. A Gaussian smooth is then applied, so the plotted surface is a display estimate rather than the exact Dupire solution.
 </details>
 
 <details>
@@ -163,7 +163,7 @@ vol-surface-engine/
 ├── src/
 │   ├── __init__.py                # Public API: VolSurface, build_surface, …
 │   ├── data_loader.py             # Options chain fetching + cleaning
-│   ├── iv_engine.py               # Black-Scholes + Newton-Raphson IV solver
+│   ├── iv_engine.py               # Black-Scholes + Newton-Raphson and Brent IV solver
 │   ├── svi_fitter.py              # SVI calibration per expiry slice
 │   ├── arbitrage.py               # Durrleman + calendar-spread checks
 │   └── surface.py                 # Pipeline orchestrator (VolSurface)
@@ -192,6 +192,8 @@ vol-surface-engine/
 │   ├── test_golden_values.py      # Golden values pinned to external references
 │   ├── test_surface.py            # Surface construction and queries
 │   ├── test_dashboard.py          # Dashboard panels and error messages
+│   ├── test_download.py           # Summary printed by data/download.py
+│   ├── test_plot_iv_smiles.py     # Title and messages of the smile plot
 │   ├── test_committed_chain.py    # README figures for the bundled chain
 │   ├── test_readme_figures.py     # Colors of the README figures
 │   └── test_integration.py        # End-to-end pipeline tests
