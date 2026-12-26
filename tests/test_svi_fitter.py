@@ -37,7 +37,7 @@ class TestSVITotalVariance:
         assert w[0] == pytest.approx(expected, abs=1e-12)
 
     def test_asymptotic_slopes(self):
-        """For large |k|, w ~ a + b*(rho +/- 1)*(k-m) + b*sigma.
+        """For large |k|, w ~ a + b*(rho +/- 1)*(k-m).
 
         Put wing slope: b*(rho - 1), call wing slope: b*(rho + 1).
         """
@@ -48,11 +48,8 @@ class TestSVITotalVariance:
         w_right = svi_total_variance(k_far_right, a, b, rho, m, sigma)
         w_left = svi_total_variance(k_far_left, a, b, rho, m, sigma)
 
-        # Right asymptote slope ~ b*(rho+1) = 0.15*0.7 = 0.105
-        # Left asymptote slope  ~ b*(rho-1) = 0.15*(-1.3) = -0.195
-        # (but it's a V-shape, so left wing goes *up* in total variance)
-        assert w_right[0] > 1.0  # large positive
-        assert w_left[0] > 1.0  # also large positive (put wing)
+        assert w_right[0] == pytest.approx(a + b * (rho + 1.0) * 10.0, abs=1e-4)
+        assert w_left[0] == pytest.approx(a + b * (rho - 1.0) * -10.0, abs=1e-4)
 
     def test_positive_variance_at_vertex(self):
         """Total variance must be positive for sensible parameters."""
@@ -205,6 +202,27 @@ class TestFitSVISlice:
         assert fitted.rho == pytest.approx(_KNOWN_PARAMS.rho, abs=1e-3)
         assert fitted.m == pytest.approx(_KNOWN_PARAMS.m, abs=1e-3)
         assert fitted.sigma == pytest.approx(_KNOWN_PARAMS.sigma, abs=1e-3)
+
+    def test_exact_recovery_at_three_days(self):
+        """The small total variances of a 3-day slice are fitted as closely."""
+        true = SVIParams(a=1e-4, b=0.004, rho=-0.3, m=0.01, sigma=0.05)
+        k, w = self._generate_data(true, n_points=25, k_range=(-0.15, 0.15))
+        fitted = fit_svi_slice(k, w)
+
+        assert fitted.a == pytest.approx(true.a, rel=1e-3)
+        assert fitted.b == pytest.approx(true.b, rel=1e-3)
+        assert fitted.rho == pytest.approx(true.rho, abs=1e-3)
+        assert fitted.m == pytest.approx(true.m, abs=1e-3)
+        assert fitted.sigma == pytest.approx(true.sigma, abs=1e-3)
+
+    @pytest.mark.parametrize("rounding_noise", [0.0, 1e-17])
+    def test_flat_smile_has_no_r_squared(self, rounding_noise):
+        """Equal total variances leave nothing for R^2 to explain."""
+        k = np.linspace(-0.2, 0.2, 21)
+        w = 0.01 + rounding_noise * (-1.0) ** np.arange(21)
+        assert (np.ptp(w) > 0) == (rounding_noise > 0)
+
+        assert np.isnan(fit_svi_slice(k, w).r_squared)
 
     def test_low_rmse_noiseless(self):
         """RMSE should be near zero for noiseless data."""

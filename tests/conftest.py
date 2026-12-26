@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import types
 from collections.abc import Callable
@@ -17,7 +18,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src.data_loader import PARQUET_PATH, load_options
 from src.iv_engine import bs_price
+from src.surface import VolSurface, build_surface
 from src.svi_fitter import SVIParams
 
 # ---------------------------------------------------------------------------
@@ -36,6 +39,10 @@ ARB_FREE_PARAMS_LONG = SVIParams(a=0.08, b=0.08, rho=-0.15, m=0.0, sigma=0.20)
 VIOLATING_PARAMS = SVIParams(a=0.001, b=1.5, rho=-0.9, m=0.0, sigma=0.01)
 
 K_GRID = np.linspace(-0.5, 0.5, 500)
+
+# scripts/generate_synthetic_data.py overwrites the committed chain, so
+# committed_surface first compares the file with this digest.
+COMMITTED_SHA256 = "e780c8e72ad84b5190e82f1646f3a49ce38fc83235efd8925e6279353900f4ea"
 
 
 # ---------------------------------------------------------------------------
@@ -109,6 +116,19 @@ def make_synthetic_chain(
 def synthetic_chain() -> pd.DataFrame:
     """A default synthetic options chain for testing."""
     return make_synthetic_chain()
+
+
+@pytest.fixture(scope="session")
+def committed_surface() -> VolSurface:
+    """The surface fitted to the committed chain, data/spy_options.parquet."""
+    digest = hashlib.sha256(PARQUET_PATH.read_bytes()).hexdigest()
+    assert digest == COMMITTED_SHA256, (
+        "data/spy_options.parquet is not the committed chain; restore it with "
+        "`git checkout -- data/spy_options.parquet`, or update this digest, "
+        "tests/test_committed_chain.py and the README if the committed chain changed"
+    )
+    data = load_options(cache_path=PARQUET_PATH)
+    return build_surface(data.chains, data.spot, data.risk_free, data.div_yield)
 
 
 @pytest.fixture

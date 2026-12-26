@@ -31,7 +31,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from scipy.optimize import minimize
+from scipy.optimize import least_squares, minimize
 
 logger = logging.getLogger(__name__)
 
@@ -191,6 +191,33 @@ def _svi_objective(
     return float(np.sum(residuals**2))
 
 
+def _polish(result, objective, k: np.ndarray, w: np.ndarray, weights: np.ndarray | None):
+    """Go on from an L-BFGS-B result by least squares, inside the same bounds.
+
+    The total variances of a short expiry are so small that L-BFGS-B, which stops
+    on absolute changes of the objective, ends before it reaches the minimum.
+    """
+    root = np.ones(len(k)) if weights is None else np.sqrt(weights)
+    polished = least_squares(
+        lambda x: root * (svi_total_variance(k, *x) - w),
+        result.x,
+        bounds=tuple(zip(*PARAM_BOUNDS, strict=True)),
+        method="trf",
+        x_scale="jac",
+        ftol=1e-15,
+        xtol=1e-15,
+        gtol=1e-15,
+    )
+    # least_squares stays just inside the box; put a parameter that was held there on its bound
+    lower, upper = np.array(PARAM_BOUNDS).T
+    x = np.where(polished.x - lower < 1e-6, lower, polished.x)
+    x = np.where(upper - x < 1e-6, upper, x)
+    fun = objective(x)
+    if fun < result.fun:
+        result.x, result.fun = x, fun
+    return result
+
+
 def fit_svi_slice(
     k_array: np.ndarray,
     w_array: np.ndarray,
@@ -200,6 +227,8 @@ def fit_svi_slice(
     penalty_lambda: float = 0.0,
 ) -> SVIParams:
     """Fit raw SVI to a single expiry slice via multi-start L-BFGS-B.
+
+    Without a penalty term, each start is finished by least squares.
 
     Parameters
     ----------
@@ -275,6 +304,8 @@ def fit_svi_slice(
                 bounds=PARAM_BOUNDS,
                 options={"maxiter": 500, "ftol": 1e-15, "gtol": 1e-12},
             )
+            if penalty_fn is None or penalty_lambda <= 0:
+                result = _polish(result, objective, k, w, weights)
             if result.fun < best_cost:
                 best_cost = result.fun
                 best_result = result
@@ -314,7 +345,9 @@ def fit_svi_slice(
     rmse = float(np.sqrt(np.mean(residuals**2)))
     ss_res = float(np.sum(residuals**2))
     ss_tot = float(np.sum((w - np.mean(w)) ** 2))
-    r_squared = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    # A flat smile has no variation to explain, only rounding noise.
+    flat = ss_tot <= 1e-12 * float(np.sum(w**2))
+    r_squared = float("nan") if flat else 1.0 - ss_res / ss_tot
     max_abs_error = float(np.max(np.abs(residuals)))
 
     return SVIParams.from_array(

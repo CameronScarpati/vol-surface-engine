@@ -62,5 +62,10 @@ jobs:
       - name: Run tests
         run: python -m pytest tests/ -v --tb=short
 
+      - name: Run tests with the OpenBLAS kernels of another processor
+        run: python -m pytest tests/ -v --tb=short
+        env:
+          OPENBLAS_CORETYPE: Haswell
+
       - name: Generate synthetic test data
         run: python scripts/generate_synthetic_data.py
