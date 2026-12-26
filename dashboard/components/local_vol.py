@@ -83,7 +83,7 @@ def _compute_local_vol(
     n_k = len(k_grid)
     n_T = len(T_vals)
 
-    local_vol = np.full((n_T, n_k), np.nan)
+    local_vol: np.ndarray = np.full((n_T, n_k), np.nan)
 
     for i, T in enumerate(T_vals):
         # Find closest slice params for this T.

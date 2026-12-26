@@ -6,11 +6,13 @@ Public API:
     - ``ArbitrageDiagnostics`` -- arbitrage diagnostic results
 """
 
+from typing import Any
+
 from src.arbitrage import ArbitrageDiagnostics
 from src.surface import VolSurface, build_surface
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> Any:
     """Lazy import for data_loader to avoid requiring yfinance at import time."""
     if name == "OptionsData":
         from src.data_loader import OptionsData

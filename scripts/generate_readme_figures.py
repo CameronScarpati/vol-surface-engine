@@ -25,12 +25,14 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
+from matplotlib.axes import Axes
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.arbitrage import durrleman_condition
 from src.data_loader import PARQUET_PATH, load_options
-from src.surface import build_surface
+from src.surface import VolSurface, build_surface
 from src.svi_fitter import SVIParams, interpolate_surface, svi_total_variance
 
 DOCS_DIR = Path(__file__).resolve().parent.parent / "docs"
@@ -60,7 +62,7 @@ BLUES = [
 ]
 
 
-def _style_axes(ax):
+def _style_axes(ax: Axes) -> None:
     ax.set_facecolor(SURFACE)
     ax.grid(True, color=GRID, linewidth=0.7)
     ax.set_axisbelow(True)
@@ -74,18 +76,18 @@ def _style_axes(ax):
     ax.title.set_color(INK)
 
 
-def _pick_expiries(slice_params, n=4):
+def _pick_expiries(slice_params: pd.DataFrame, n: int = 4) -> pd.DataFrame:
     """Choose n expiries spread across the available maturity range."""
     df = slice_params.sort_values("T").reset_index(drop=True)
     idx = np.linspace(0, len(df) - 1, num=min(n, len(df))).round().astype(int)
     return df.iloc[sorted(set(idx))]
 
 
-def _params_from_row(row):
+def _params_from_row(row: pd.Series) -> SVIParams:
     return SVIParams(a=row["a"], b=row["b"], rho=row["rho"], m=row["m"], sigma=row["sigma"])
 
 
-def fig_smile_fits(surface, chosen, out_path):
+def fig_smile_fits(surface: VolSurface, chosen: pd.DataFrame, out_path: Path) -> None:
     fig, ax = plt.subplots(figsize=(7.2, 4.4), dpi=200)
     fig.patch.set_facecolor(SURFACE)
     _style_axes(ax)
@@ -127,7 +129,7 @@ def fig_smile_fits(surface, chosen, out_path):
     plt.close(fig)
 
 
-def fig_surface_heatmap(surface, out_path):
+def fig_surface_heatmap(surface: VolSurface, out_path: Path) -> None:
     fig, ax = plt.subplots(figsize=(7.2, 4.2), dpi=200)
     fig.patch.set_facecolor(SURFACE)
     _style_axes(ax)
@@ -159,7 +161,7 @@ def fig_surface_heatmap(surface, out_path):
     cbar = fig.colorbar(mesh, ax=ax, pad=0.02, extend="max")
     cbar.set_label("Implied volatility (%)", color=INK, fontsize=10)
     cbar.ax.tick_params(colors=INK_SOFT, labelsize=9)
-    cbar.outline.set_visible(False)
+    cbar.outline.set_visible(False)  # type: ignore[operator]  # matplotlib before 3.11 types it as a group of spines
 
     ax.set_xlabel("Log-moneyness k = ln(K / F)")
     ax.set_ylabel("Days to expiry")
@@ -169,7 +171,7 @@ def fig_surface_heatmap(surface, out_path):
     plt.close(fig)
 
 
-def fig_durrleman(chosen, out_path):
+def fig_durrleman(chosen: pd.DataFrame, out_path: Path) -> None:
     fig, ax = plt.subplots(figsize=(7.2, 4.2), dpi=200)
     fig.patch.set_facecolor(SURFACE)
     _style_axes(ax)
@@ -210,7 +212,7 @@ def fig_durrleman(chosen, out_path):
     plt.close(fig)
 
 
-def main():
+def main() -> None:
     DOCS_DIR.mkdir(exist_ok=True)
     data = load_options(cache_path=PARQUET_PATH)
     surface = build_surface(data.chains, data.spot, data.risk_free, data.div_yield)

@@ -12,6 +12,8 @@ smooth surface on their own.
 
 from __future__ import annotations
 
+from types import ModuleType
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -230,11 +232,11 @@ def render_surface_3d(
 
 
 def _render_fitted_surface(
-    fig_data,
-    strikes_grid,
-    T_grid,
-    fit_iv,
-    st,
+    fig_data: list,
+    strikes_grid: np.ndarray,
+    T_grid: np.ndarray,
+    fit_iv: np.ndarray,
+    st: ModuleType,
 ) -> None:
     """Render the SVI-fitted surface."""
     z_flat = fit_iv[np.isfinite(fit_iv)]
@@ -279,12 +281,12 @@ def _render_fitted_surface(
 
 
 def _render_market_iv(
-    strikes_grid,
-    T_grid,
-    fit_iv,
-    mkt_strikes,
-    mkt_t_days,
-    mkt_ivs,
+    strikes_grid: np.ndarray,
+    T_grid: np.ndarray,
+    fit_iv: np.ndarray,
+    mkt_strikes: np.ndarray,
+    mkt_t_days: np.ndarray,
+    mkt_ivs: np.ndarray,
 ) -> None:
     """Render market IV as scatter points overlaid on the fitted surface."""
     fig = go.Figure()
@@ -373,13 +375,13 @@ def _render_market_iv(
 
 
 def _render_residual(
-    strikes_grid,
-    T_grid,
-    fit_iv,
-    mkt_strikes,
-    mkt_t_days,
-    mkt_ivs,
-    residuals,
+    strikes_grid: np.ndarray,
+    T_grid: np.ndarray,
+    fit_iv: np.ndarray,
+    mkt_strikes: np.ndarray,
+    mkt_t_days: np.ndarray,
+    mkt_ivs: np.ndarray,
+    residuals: np.ndarray,
 ) -> None:
     """Render residuals as scatter points with fitted surface for reference."""
     fig = go.Figure()

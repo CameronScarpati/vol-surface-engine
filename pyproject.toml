@@ -36,8 +36,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=7.4",
-    "ruff>=0.4",
-    "mypy>=1.8",
+    "ruff==0.17.8",
+    "mypy==2.5.0",
     "matplotlib>=3.8",
 ]
 
@@ -84,7 +84,25 @@ ignore = [
 known-first-party = ["src", "dashboard"]
 
 [tool.mypy]
-# Third-party market-data and plotting deps ship no type stubs.
-ignore_missing_imports = true
+disallow_untyped_defs = true
 # scripts/ and data/ are top-level script directories, not packages.
 explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = [
+    "fredapi.*",
+    "plotly.*",
+    "yfinance.*",
+    # pandas-stubs and scipy-stubs exist, but they report working code: one types
+    # DataFrame.values as an array the numpy functions refuse, the other refuses
+    # the least_squares and minimize calls.
+    "pandas.*",
+    "scipy.*",
+]
+# These packages come without type information.
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+# Most tests have no types: a mistake there shows when they run.
+disallow_untyped_defs = false

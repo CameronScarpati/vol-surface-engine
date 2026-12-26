@@ -27,11 +27,13 @@ Gatheral, J. & Jacquier, A. (2014). Arbitrage-free SVI volatility surfaces.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.optimize import least_squares, minimize
+from scipy.optimize import OptimizeResult, least_squares, minimize
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +73,7 @@ class SVIParams:
         return np.array([self.a, self.b, self.rho, self.m, self.sigma])
 
     @classmethod
-    def from_array(cls, x: np.ndarray, **diagnostics) -> SVIParams:
+    def from_array(cls, x: np.ndarray, **diagnostics: Any) -> SVIParams:
         return cls(a=x[0], b=x[1], rho=x[2], m=x[3], sigma=x[4], **diagnostics)
 
 
@@ -218,7 +220,13 @@ def _svi_gradient(
 _N_POLISHED = 3
 
 
-def _polish(result, objective, k: np.ndarray, w: np.ndarray, weights: np.ndarray | None):
+def _polish(
+    result: OptimizeResult,
+    objective: Callable[[np.ndarray], float],
+    k: np.ndarray,
+    w: np.ndarray,
+    weights: np.ndarray | None,
+) -> OptimizeResult:
     """Go on from an L-BFGS-B result by least squares, inside the same bounds.
 
     The total variances of a short expiry are so small that L-BFGS-B, which stops
@@ -251,7 +259,7 @@ def fit_svi_slice(
     w_array: np.ndarray,
     weights: np.ndarray | None = None,
     n_restarts: int = 8,
-    penalty_fn=None,
+    penalty_fn: Callable[[np.ndarray], float] | None = None,
     penalty_lambda: float = 0.0,
 ) -> SVIParams:
     """Fit raw SVI to a single expiry slice via multi-start L-BFGS-B.
@@ -294,7 +302,7 @@ def fit_svi_slice(
     def objective(x: np.ndarray) -> float:
         obj = _svi_objective(x, k, w, weights)
         if penalised:
-            obj += penalty_lambda * penalty_fn(x)
+            obj += penalty_lambda * penalty_fn(x)  # type: ignore[misc]  # penalised: it is set
         return obj
 
     # Heuristic initial guess from data moments
