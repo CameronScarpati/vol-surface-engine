@@ -207,7 +207,7 @@ class TestEdgeCases:
 
 
 # ---------------------------------------------------------------------------
-# Vectorised compute_all_iv
+# compute_all_iv, row by row over the whole chain
 # ---------------------------------------------------------------------------
 class TestComputeAllIV:
     def _make_chain(self) -> pd.DataFrame:

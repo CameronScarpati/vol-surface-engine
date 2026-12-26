@@ -234,7 +234,7 @@ class TestInterpolationGoldens:
 
 
 class TestDeterminismAndConsistency:
-    """Reproducibility and vectorized-equals-scalar guarantees."""
+    """Reproducibility and chain-equals-scalar guarantees."""
 
     def test_fit_svi_slice_is_bit_deterministic(self):
         # The fitter seeds its restart generator internally, so two calls
@@ -253,8 +253,8 @@ class TestDeterminismAndConsistency:
         )
 
     def test_compute_all_iv_equals_scalar_solver(self):
-        # The vectorized path must produce bitwise the same result as
-        # calling the scalar solver row by row, including the NaN row.
+        # The solve row by row over the whole chain must produce bitwise the
+        # same result as the scalar solver, including the NaN row.
         rows = [
             # (mid_price, S, strike, T, r, q, option_type)
             (4.7594223928715334, 42.0, 40.0, 0.5, 0.10, 0.0, "call"),
@@ -342,13 +342,13 @@ class TestCleanChainGolden:
                 "volume": 10,
                 "openInterest": 100,
             },
-            # zero mid-price
+            # negative mid-price, from a negative bid below the ask
             {
                 "expiry": far,
                 "strike": 100.0,
                 "option_type": "call",
-                "bid": 0.0,
-                "ask": 0.0,
+                "bid": -0.2,
+                "ask": 0.1,
                 "volume": 10,
                 "openInterest": 100,
             },

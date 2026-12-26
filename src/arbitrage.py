@@ -5,7 +5,7 @@ Checks static no-arbitrage conditions on the fitted SVI surface (and provides
 an optional penalized refit, `fit_svi_butterfly_penalized`, that is not used by the
 default build pipeline):
 
-1. **Butterfly arbitrage** (Durrleman 2005) — the risk-neutral density must
+1. **Butterfly arbitrage** (Durrleman 2004) — the risk-neutral density must
    be non-negative everywhere.  This is equivalent to:
 
        g(k) = (1 - k w'/(2w))^2 - (w')^2/4 (1/w + 1/4) + w''/2  >= 0
@@ -14,14 +14,14 @@ default build pipeline):
    denote derivatives w.r.t. k.
 
 2. **Calendar-spread arbitrage** — total variance must be non-decreasing
-   in time to expiry for every strike:  dw/dT >= 0.
+   in time to expiry at every log-moneyness k = ln(K/F):  dw/dT >= 0.
 
 3. **Vertical-spread arbitrage** — automatically satisfied when the
    density is non-negative (condition 1).
 
 References
 ----------
-Durrleman, V. (2005). From implied to spot volatilities. PhD thesis,
+Durrleman, V. (2004). From implied to spot volatilities. PhD thesis,
     Princeton University.
 Gatheral, J. & Jacquier, A. (2014). Arbitrage-free SVI volatility
     surfaces. Quantitative Finance 14(1).

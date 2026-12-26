@@ -170,31 +170,19 @@ class TestBuildSurfaceIntegration:
         assert isinstance(surface.diagnostics.butterfly_free, dict)
         assert len(surface.diagnostics.butterfly_free) == len(surface.slice_params)
 
-    def test_surface_query_returns_valid_iv(self, surface):
-        """Query the fitted surface at ATM and verify it returns a sensible IV."""
-        iv = surface.iv(SPOT, 0.25)
-        assert np.isfinite(iv)
-        assert 0.05 < iv < 1.0, f"ATM IV={iv:.4f} is outside expected range"
+    @pytest.mark.parametrize("strike", [500.0, 560.0, 620.0])
+    def test_surface_query_returns_the_generator_volatility(self, committed_surface, strike):
+        """At the longest expiry of the bundled chain, iv() gives the true volatility."""
+        T = committed_surface.expiries.max()
+        assert committed_surface.iv(strike, T) == pytest.approx(synthetic_iv(strike, T), abs=0.003)
 
-    def test_surface_query_monotone_in_strike(self, surface):
-        """For a given T, put-wing IV should generally be higher than call-wing."""
-        T = 0.25
-        iv_low_strike = surface.iv(SPOT * 0.90, T)
-        iv_atm = surface.iv(SPOT, T)
-        if np.isfinite(iv_low_strike) and np.isfinite(iv_atm):
-            assert iv_low_strike > iv_atm - 0.02
+    def test_fitted_iv_for_chain(self, committed_surface):
+        """The residuals of the longest expiry of the bundled chain are small."""
+        result = committed_surface.fitted_iv_for_chain()
+        longest = result[result["T"] == result["T"].max()].dropna(subset=["iv"])
 
-    def test_fitted_iv_for_chain(self, surface):
-        """fitted_iv_for_chain should add fitted_iv and residual columns."""
-        result = surface.fitted_iv_for_chain()
-        assert "fitted_iv" in result.columns
-        assert "residual" in result.columns
-
-        valid = result.dropna(subset=["residual"])
-        assert len(valid) > 0
-
-        mean_abs = valid["residual"].abs().mean()
-        assert mean_abs < 0.02, f"Mean |residual| = {mean_abs:.4f}"
+        assert len(longest) > 0
+        assert longest["residual"].abs().mean() < 0.003
 
     def test_expiries_property(self, surface):
         """VolSurface.expiries should return the T values from slice_params."""

@@ -13,14 +13,14 @@ from src.arbitrage import (
     fit_svi_butterfly_penalized,
     generate_diagnostics,
 )
-from src.svi_fitter import SVIParams, svi_total_variance
+from src.svi_fitter import SVIParams, fit_svi_slice, svi_total_variance
 
 # ---------------------------------------------------------------------------
 # Known parameters with no butterfly violation on the test grid
 # ---------------------------------------------------------------------------
-# These satisfy the Gatheral & Jacquier sufficient conditions:
-#   a + b * sigma * sqrt(1 - rho^2) >= 0   (non-negative ATM variance)
-#   b * (1 + |rho|) < 4                     (Roger Lee moment bound)
+# These satisfy two conditions that are necessary, not sufficient:
+#   a + b * sigma * sqrt(1 - rho^2) >= 0   (lowest total variance >= 0)
+#   b * (1 + |rho|) <= 2                    (Lee: total variance grows at most like 2|k|)
 _AF_PARAMS = SVIParams(a=0.04, b=0.10, rho=-0.2, m=0.0, sigma=0.15)
 
 # A well-behaved second slice with higher total variance (for calendar tests)
@@ -95,9 +95,11 @@ class TestCheckButterflyArbitrage:
         assert check_butterfly_arbitrage(grid, params) is False
 
     def test_tolerance_handling(self):
-        """Tiny numerical noise should not trigger false violations."""
-        # Use stricter tolerance to check default works
-        assert check_butterfly_arbitrage(K_GRID, _AF_PARAMS, tol=-1e-8) is True
+        """The check passes down to the tolerance and fails below it."""
+        lowest = durrleman_condition(K_GRID, _VIOLATING_PARAMS).min()
+        assert lowest < 0
+        assert check_butterfly_arbitrage(K_GRID, _VIOLATING_PARAMS, tol=lowest - 1e-6) is True
+        assert check_butterfly_arbitrage(K_GRID, _VIOLATING_PARAMS, tol=lowest + 1e-6) is False
 
 
 # ---------------------------------------------------------------------------
@@ -112,7 +114,7 @@ class TestCheckCalendarArbitrage:
 
     def test_reversed_variance_fails(self):
         """Longer expiry with lower variance → calendar arb detected."""
-        # Swap order: long-dated params first (lower variance at short T)
+        # Swap order: long-dated params first (higher total variance at short T)
         params = [_AF_PARAMS_LONG, _AF_PARAMS]
         T_values = np.array([0.25, 1.0])
         assert check_calendar_arbitrage(params, T_values, K_GRID) is False
@@ -158,10 +160,12 @@ class TestFitSVIButterflyPenalized:
         return k, w
 
     def test_penalty_counts_negative_total_variance(self):
-        """The penalty is finite and positive when total variance is negative."""
-        penalty = _butterfly_penalty(_NEGATIVE_VARIANCE_PARAMS.to_array(), K_GRID)
-        assert np.isfinite(penalty)
-        assert penalty > 0.0
+        """Where w < 0 everywhere, the penalty is the sum of w squared."""
+        params = SVIParams(a=-0.05, b=0.10, rho=0.0, m=0.0, sigma=0.10)
+        grid = np.linspace(-0.3, 0.3, 121)
+        w = svi_total_variance(grid, -0.05, 0.10, 0.0, 0.0, 0.10)
+        assert np.all(w < 0)
+        assert _butterfly_penalty(params.to_array(), grid) == pytest.approx(np.sum(w**2))
 
     def test_penalty_is_zero_for_clean_slice(self):
         assert _butterfly_penalty(_AF_PARAMS.to_array(), K_GRID) == 0.0
@@ -172,6 +176,18 @@ class TestFitSVIButterflyPenalized:
         fitted = fit_svi_butterfly_penalized(k, w)
         assert check_butterfly_arbitrage(K_GRID, fitted) is True
         assert fitted.rmse < 1e-4
+
+    def test_refit_of_a_violating_slice_passes_butterfly_check(self):
+        """The slice of Vogt violates the condition; its penalized refit does not."""
+        k = np.linspace(-1.5, 1.5, 61)
+        w = svi_total_variance(k, -0.0410, 0.1331, 0.3060, 0.3586, 0.4153)
+        grid = np.linspace(-1.6, 1.6, 500)
+        assert check_butterfly_arbitrage(grid, fit_svi_slice(k, w)) is False
+
+        refit = fit_svi_butterfly_penalized(k, w)
+
+        assert check_butterfly_arbitrage(grid, refit) is True
+        assert refit.r_squared > 0.99
 
     def test_noisy_input_passes_butterfly_check(self):
         """Noisy data from butterfly-clean params still gives a fit that passes the check."""
@@ -361,7 +377,8 @@ def test_unsorted_slices_give_the_same_answer_with_and_without_maturities():
         check_calendar_arbitrage(s, T_values=s["T"].values) for s in (falling, rising)
     ]
 
-    assert with_maturities == without_maturities
+    assert without_maturities == [False, True]
+    assert with_maturities == [False, True]
 
 
 @pytest.mark.parametrize(("levels", "passes"), [((0.03, 0.06), True), ((0.06, 0.03), False)])

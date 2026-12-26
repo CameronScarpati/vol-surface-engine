@@ -103,7 +103,11 @@ def bs_vega(
 # Initial guess (Brenner-Subrahmanyam approximation)
 # ---------------------------------------------------------------------------
 def _initial_guess(market_price: float, S: float, T: float) -> float:
-    """Brenner-Subrahmanyam (1988): sigma_0 ~ sqrt(2*pi/T) * C/S."""
+    """Brenner-Subrahmanyam (1988): sigma_0 ~ sqrt(2*pi/T) * C/S.
+
+    The formula holds at the money. A far OTM price gives a guess on the lower
+    clamp, from which Newton often fails and Brent's method takes over.
+    """
     guess = np.sqrt(2.0 * np.pi / T) * market_price / S
     # Clamp to sensible range
     return float(np.clip(guess, 0.05, 3.0))
@@ -240,7 +244,7 @@ def _intrinsic(S: float, K: float, T: float, r: float, q: float, option_type: st
 
 
 # ---------------------------------------------------------------------------
-# Vectorised IV extraction over a full chain
+# IV extraction row by row over the whole chain
 # ---------------------------------------------------------------------------
 def compute_all_iv(chain: pd.DataFrame) -> pd.DataFrame:
     """Add an ``iv`` column to *chain* by extracting IV for every row.

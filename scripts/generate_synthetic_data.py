@@ -35,7 +35,7 @@ def synthetic_iv(K: float, T: float, S: float = SPOT) -> float:
     """
     k = np.log(K / S)  # log-moneyness
 
-    # ATM vol: term structure (slight contango)
+    # ATM vol: term structure (inverted: higher at short maturities)
     atm = 0.16 + 0.03 * np.exp(-2.0 * T)
 
     # Skew: steeper for short-dated
