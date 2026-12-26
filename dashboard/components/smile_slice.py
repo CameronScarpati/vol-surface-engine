@@ -142,6 +142,7 @@ def render_smile_slices(
 
     # Fit quality metrics
     cols = st.columns(3)
-    cols[0].metric("R²", f"{sp['r_squared']:.6f}")
+    r_squared = sp["r_squared"]
+    cols[0].metric("R²", f"{r_squared:.6f}" if np.isfinite(r_squared) else "-")
     cols[1].metric("RMSE (variance)", f"{sp['rmse']:.2e}")
-    cols[2].metric("Max |error|", f"{sp['max_abs_error']:.2e}")
+    cols[2].metric("Max |error| (variance)", f"{sp['max_abs_error']:.2e}")

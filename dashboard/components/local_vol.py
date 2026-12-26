@@ -184,6 +184,11 @@ def render_local_vol(
     sorted_sp = slice_params.sort_values("T")
     T_vals = _select_expiries(sorted_sp)
 
+    left_out = sorted_sp.loc[~sorted_sp["T"].isin(T_vals), "T"]
+    if not left_out.empty:
+        days = ", ".join(f"{round(T * 365.25)}d" for T in left_out)
+        st.caption(f"Expiries left out, too short or too close together: {days}.")
+
     if len(T_vals) < 2:
         st.warning("Not enough well-spaced expiry slices for local vol.")
         return

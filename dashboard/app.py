@@ -5,8 +5,8 @@ Run with:
     streamlit run dashboard/app.py
 
 The dashboard supports two modes:
-1. **Live mode**: fetches real SPY options data via yfinance and runs the
-   full pipeline (data → IV → SVI → arbitrage diagnostics).
+1. **Live mode**: downloads the options chain of the chosen ticker via
+   yfinance and runs the full pipeline (data → IV → SVI → arbitrage diagnostics).
 2. **Placeholder mode**: uses synthetic data to demonstrate visualisations
    without any network dependency.
 """
@@ -78,7 +78,7 @@ data_source = st.sidebar.radio(
     "Data source",
     ["Placeholder (synthetic)", "Live (yfinance)"],
     index=0,
-    help="Placeholder uses synthetic BS prices; Live fetches real SPY data.",
+    help="Placeholder uses synthetic BS prices; Live downloads the ticker's chain.",
 )
 
 if data_source == "Live (yfinance)":
@@ -101,9 +101,10 @@ st.sidebar.markdown(
 st.sidebar.markdown("---")
 st.sidebar.markdown("**Author:** Cameron Scarpati\n\nVanderbilt CS + Mathematics")
 st.sidebar.markdown(
-    "[Gatheral (2004)](https://doi.org/10.1002/wilm.10201) · "
-    "[Durrleman (2005)](https://www.princeton.edu/~durrleman/) · "
-    "[Dupire (1994)](https://doi.org/10.3905/jod.1994.407887)"
+    "Gatheral (2004) · "
+    "[Gatheral & Jacquier (2014)](https://doi.org/10.1080/14697688.2013.819986) · "
+    "[Durrleman (2010)](https://doi.org/10.1007/s00780-009-0112-1) · "
+    "Dupire (1994)"
 )
 
 
@@ -213,7 +214,7 @@ def main() -> None:
     st.markdown(
         "Constructs an implied volatility surface by fitting the "
         "**SVI parameterization** (Gatheral 2004) to market options data, then "
-        "checks **no-butterfly arbitrage** via the Durrleman (2005) condition and "
+        "checks **no-butterfly arbitrage** via the Durrleman (2004) condition and "
         "**no-calendar-spread arbitrage** via total-variance monotonicity and reports "
         "any violations as diagnostics. The fitted surface is then used to derive "
         "**Black-Scholes Greeks** and **Dupire local volatility**. This is a learning "
@@ -351,8 +352,9 @@ def main() -> None:
     with tab_localvol:
         st.caption(
             "**Local volatility (Dupire).** σ_loc(K, T) computed from the fitted "
-            "implied volatility surface via Dupire's formula. Values outside "
-            "0.02 to 0.80 are masked as numerically unstable and the result is "
+            "implied volatility surface via Dupire's formula. A cell is blank where "
+            "total variance falls with maturity, where the Durrleman g(k) is at most 0.01, or "
+            "where the value lies outside 0.02 to 0.80. The result is "
             "Gaussian-smoothed, so this is a display estimate of the "
             "instantaneous volatility the fitted surface implies."
         )
@@ -363,7 +365,7 @@ def main() -> None:
         st.caption(
             "**Arbitrage diagnostics.** Static no-arbitrage conditions checked "
             "across the surface. *Butterfly arbitrage* is checked via the "
-            "Durrleman (2005) condition, which requires the risk-neutral density "
+            "Durrleman (2004) condition, which requires the risk-neutral density "
             "to be non-negative at every strike. *Calendar-spread arbitrage* "
             "ensures total variance is non-decreasing in time to expiry."
         )

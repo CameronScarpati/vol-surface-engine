@@ -26,11 +26,13 @@ from dashboard.components import (
     greeks,
     local_vol,
     residual_heatmap,
+    smile_slice,
     surface_3d,
     term_structure,
 )
 from src import data_loader
-from src.svi_fitter import svi_total_variance
+from src.arbitrage import durrleman_condition
+from src.svi_fitter import SVIParams, svi_total_variance
 from tests import conftest
 from tests.conftest import DIV_YIELD, RISK_FREE, make_synthetic_chain
 
@@ -160,6 +162,20 @@ def test_heatmap_cell_shows_its_largest_residual(record):
     heatmap = recorder.plotly_chart.call_args.args[0].data[0]
     assert np.asarray(heatmap.z) == pytest.approx(np.array([[-0.03]]), abs=1e-6)
     assert "Largest residual" in heatmap.hovertemplate
+
+
+# ---------------------------------------------------------------------------
+# Smile slice
+# ---------------------------------------------------------------------------
+def test_undefined_r_squared_is_shown_as_a_dash(record):
+    slices = make_skewed_slices([90]).assign(r_squared=np.nan, rmse=0.0, max_abs_error=0.0)
+    chain = pd.DataFrame({"strike": [95.0, 105.0], "iv": 0.2, "T": slices["T"].iloc[0]})
+    recorder = record(smile_slice)
+
+    smile_slice.render_smile_slices(chain, slices, SPOT, 0.0, 0.0)
+
+    shown = dict(call.args for call in recorder.metric.call_args_list)
+    assert shown["R²"] == "-"
 
 
 # ---------------------------------------------------------------------------
@@ -338,6 +354,21 @@ def test_local_vol_is_the_flat_volatility_where_total_variance_grows_evenly():
     assert local_vol_grid(levels) == pytest.approx(0.20, abs=0.005)
 
 
+def test_unsmoothed_local_variance_is_the_variance_growth_over_g(monkeypatch):
+    monkeypatch.setattr(local_vol, "gaussian_filter", lambda values, sigma: values)
+    days = [30, 90, 180, 270, 365]
+    slices = make_skewed_slices(days)
+    k = np.linspace(-0.2, 0.2, 80)
+
+    shown = local_vol._compute_local_vol(k, slices["T"].to_numpy(), slices, SPOT, 0.0, 0.0)[2]
+
+    # Total variance is proportional to maturity, so dw/dT is w / T.
+    for i, row in slices.iterrows():
+        params = SVIParams(**row[["a", "b", "rho", "m", "sigma"]].astype(float))
+        expected = fitted_iv(slices, i, k) / np.sqrt(durrleman_condition(k, params))
+        assert shown[i] == pytest.approx(expected, rel=1e-6)
+
+
 # ---------------------------------------------------------------------------
 # Placeholder data
 # ---------------------------------------------------------------------------
@@ -388,6 +419,26 @@ def test_placeholder_mid_prices_lie_between_bid_and_ask(placeholder_chain):
 
     assert (chain["bid"] <= chain["mid_price"]).all()
     assert (chain["mid_price"] <= chain["ask"]).all()
+
+
+# ---------------------------------------------------------------------------
+# The page in demo mode
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def demo_page() -> AppTest:
+    page = AppTest.from_file(str(APP_PATH), default_timeout=60).run()
+    assert not page.exception
+    return page
+
+
+def test_page_names_the_expiries_left_out_of_local_volatility(demo_page):
+    assert any("7d, 14d" in caption.value for caption in demo_page.caption)
+
+
+def test_fit_metrics_name_their_units(demo_page):
+    labels = [metric.label for metric in demo_page.metric]
+
+    assert labels[-3:] == ["R²", "RMSE (variance)", "Max |error| (variance)"]
 
 
 # ---------------------------------------------------------------------------
