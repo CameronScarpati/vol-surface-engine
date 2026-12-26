@@ -191,6 +191,33 @@ def _svi_objective(
     return float(np.sum(residuals**2))
 
 
+def _svi_jacobian(x: np.ndarray, k: np.ndarray) -> np.ndarray:
+    """Derivatives of the total variance by a, b, rho, m and sigma, one column each."""
+    _, b, rho, m, sigma = x
+    dk = k - m
+    root = np.sqrt(dk**2 + sigma**2)
+    return np.column_stack(
+        [np.ones_like(k), rho * dk + root, b * dk, -b * (rho + dk / root), b * sigma / root]
+    )
+
+
+def _svi_gradient(
+    x: np.ndarray,
+    k: np.ndarray,
+    w_market: np.ndarray,
+    weights: np.ndarray | None,
+) -> np.ndarray:
+    """Derivatives of ``_svi_objective`` by a, b, rho, m and sigma."""
+    residuals = svi_total_variance(k, *x) - w_market
+    if weights is not None:
+        residuals = weights * residuals
+    return 2.0 * residuals @ _svi_jacobian(x, k)
+
+
+# How many starts go on from L-BFGS-B to least squares, the best first
+_N_POLISHED = 3
+
+
 def _polish(result, objective, k: np.ndarray, w: np.ndarray, weights: np.ndarray | None):
     """Go on from an L-BFGS-B result by least squares, inside the same bounds.
 
@@ -201,6 +228,7 @@ def _polish(result, objective, k: np.ndarray, w: np.ndarray, weights: np.ndarray
     polished = least_squares(
         lambda x: root * (svi_total_variance(k, *x) - w),
         result.x,
+        jac=lambda x: root[:, np.newaxis] * _svi_jacobian(x, k),
         bounds=tuple(zip(*PARAM_BOUNDS, strict=True)),
         method="trf",
         x_scale="jac",
@@ -228,7 +256,7 @@ def fit_svi_slice(
 ) -> SVIParams:
     """Fit raw SVI to a single expiry slice via multi-start L-BFGS-B.
 
-    Without a penalty term, each start is finished by least squares.
+    Without a penalty term, the best three starts are finished by least squares.
 
     Parameters
     ----------
@@ -261,9 +289,11 @@ def fit_svi_slice(
         weights = np.asarray(weights, dtype=np.float64)
         weights = weights / weights.sum() * len(weights)
 
+    penalised = penalty_fn is not None and penalty_lambda > 0
+
     def objective(x: np.ndarray) -> float:
         obj = _svi_objective(x, k, w, weights)
-        if penalty_fn is not None and penalty_lambda > 0:
+        if penalised:
             obj += penalty_lambda * penalty_fn(x)
         return obj
 
@@ -272,8 +302,7 @@ def fit_svi_slice(
     x0_heuristic = np.array([w_atm, 0.1, -0.3, 0.0, 0.1])
 
     rng = np.random.default_rng(seed=42)
-    best_result = None
-    best_cost = np.inf
+    results = []
 
     # Generate start points: heuristic + random
     starts = [x0_heuristic]
@@ -301,20 +330,24 @@ def fit_svi_slice(
                 objective,
                 x0_clipped,
                 method="L-BFGS-B",
+                # None: by finite differences
+                jac=None if penalised else lambda x: _svi_gradient(x, k, w, weights),
                 bounds=PARAM_BOUNDS,
                 options={"maxiter": 500, "ftol": 1e-15, "gtol": 1e-12},
             )
-            if penalty_fn is None or penalty_lambda <= 0:
-                result = _polish(result, objective, k, w, weights)
-            if result.fun < best_cost:
-                best_cost = result.fun
-                best_result = result
         except (ValueError, np.linalg.LinAlgError):
             continue
+        if np.isfinite(result.fun):
+            results.append(result)
 
-    if best_result is None:
+    if not results:
         raise RuntimeError("SVI fitting failed: all restarts diverged")
 
+    results.sort(key=lambda result: result.fun)
+    if not penalised:
+        results = [_polish(result, objective, k, w, weights) for result in results[:_N_POLISHED]]
+
+    best_result = min(results, key=lambda result: result.fun)
     x_opt = best_result.x
 
     # The bounds do not rule out negative total variance; check the result.

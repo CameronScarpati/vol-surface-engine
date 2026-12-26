@@ -7,6 +7,9 @@ import pytest
 from src.svi_fitter import (
     PARAM_BOUNDS,
     SVIParams,
+    _svi_gradient,
+    _svi_jacobian,
+    _svi_objective,
     fit_all_slices,
     fit_svi_slice,
     interpolate_surface,
@@ -21,6 +24,8 @@ from src.svi_fitter import (
 # ---------------------------------------------------------------------------
 # Typical SPY-like SVI parameters
 _KNOWN_PARAMS = SVIParams(a=0.04, b=0.15, rho=-0.3, m=0.0, sigma=0.1)
+# A slice three days before expiry
+_THREE_DAY_PARAMS = SVIParams(a=1e-4, b=0.004, rho=-0.3, m=0.01, sigma=0.05)
 
 
 # ---------------------------------------------------------------------------
@@ -146,6 +151,32 @@ class TestSVIDerivatives:
 
         np.testing.assert_allclose(wpp_analytical, wpp_fd, atol=1e-4)
 
+    def test_parameter_derivatives_fd(self):
+        """The derivatives by a, b, rho, m and sigma match central differences."""
+        k = np.linspace(-0.4, 0.4, 50)
+        x = _KNOWN_PARAMS.to_array()
+        h = 1e-6
+        by_difference = [
+            (svi_total_variance(k, *(x + step)) - svi_total_variance(k, *(x - step))) / (2 * h)
+            for step in h * np.eye(5)
+        ]
+        np.testing.assert_allclose(_svi_jacobian(x, k), np.transpose(by_difference), atol=1e-8)
+
+    @pytest.mark.parametrize("weights", [None, np.linspace(0.1, 3.0, 21)])
+    def test_gradient_of_the_objective_fd(self, weights):
+        """The gradient L-BFGS-B follows is that of the weighted sum of squares."""
+        k = np.linspace(-0.3, 0.3, 21)
+        x = _KNOWN_PARAMS.to_array()
+        w = 1.1 * svi_total_variance(k, *x)
+        h = 1e-6
+        by_difference = [
+            (_svi_objective(x + step, k, w, weights) - _svi_objective(x - step, k, w, weights))
+            / (2 * h)
+            for step in h * np.eye(5)
+        ]
+
+        np.testing.assert_allclose(_svi_gradient(x, k, w, weights), by_difference, atol=1e-9)
+
     def test_second_derivative_positive(self):
         """w''(k) = b * sigma^2 / (...) > 0 always (convexity)."""
         k = np.linspace(-1.0, 1.0, 200)
@@ -205,7 +236,7 @@ class TestFitSVISlice:
 
     def test_exact_recovery_at_three_days(self):
         """The small total variances of a 3-day slice are fitted as closely."""
-        true = SVIParams(a=1e-4, b=0.004, rho=-0.3, m=0.01, sigma=0.05)
+        true = _THREE_DAY_PARAMS
         k, w = self._generate_data(true, n_points=25, k_range=(-0.15, 0.15))
         fitted = fit_svi_slice(k, w)
 
@@ -214,6 +245,38 @@ class TestFitSVISlice:
         assert fitted.rho == pytest.approx(true.rho, abs=1e-3)
         assert fitted.m == pytest.approx(true.m, abs=1e-3)
         assert fitted.sigma == pytest.approx(true.sigma, abs=1e-3)
+
+    @pytest.mark.parametrize("weighted", [False, True])
+    @pytest.mark.parametrize(
+        ("true", "n_points", "k_max", "seed"),
+        [(_KNOWN_PARAMS, 50, 0.4, 0), (_THREE_DAY_PARAMS, 12, 0.1, 25)],
+    )
+    def test_no_point_of_a_grid_is_closer_to_the_data(self, true, n_points, k_max, seed, weighted):
+        """The fit reaches the lowest minimum.
+
+        For a given m and sigma the total variance is linear in a, b * rho and b, so
+        a grid needs those two only. On the second slice, without weights, the best
+        L-BFGS-B result leads to another minimum, and only a start that ranks behind
+        it to the lowest.
+        """
+        k = np.linspace(-k_max, k_max, n_points)
+        rng = np.random.default_rng(seed)
+        w = svi_total_variance(k, *true.to_array()) * (1.0 + rng.normal(0.0, 0.01, n_points))
+        weights = rng.lognormal(0.0, 1.5, n_points) if weighted else np.ones(n_points)
+        root = np.sqrt(weights)
+        lower, upper = np.transpose(PARAM_BOUNDS)
+        on_grid = []
+        for m in np.linspace(-0.2, 0.2, 81):
+            for sigma in np.geomspace(1e-3, 1.0, 61):
+                basis = np.column_stack([np.ones(n_points), k - m, np.hypot(k - m, sigma)])
+                a, b_rho, b = np.linalg.lstsq(root[:, np.newaxis] * basis, root * w, rcond=None)[0]
+                x = np.array([a, b, b_rho / b, m, sigma])
+                if np.all((lower <= x) & (x <= upper)):
+                    on_grid.append(_svi_objective(x, k, w, weights))
+
+        fitted = fit_svi_slice(k, w, weights=weights if weighted else None)
+
+        assert _svi_objective(fitted.to_array(), k, w, weights) <= min(on_grid)
 
     @pytest.mark.parametrize("rounding_noise", [0.0, 1e-17])
     def test_flat_smile_has_no_r_squared(self, rounding_noise):

@@ -72,14 +72,13 @@ def test_minimum_total_variance(negative_minima: dict[int, float], days: int, ex
 
 
 def test_slices_with_a_parameter_on_its_bound(surface: VolSurface):
-    """The 90 day m reaches its bound on some processors only, so it is left out."""
     names = ["a", "b", "rho", "m", "sigma"]
     lower, upper = np.array(PARAM_BOUNDS).T
     x = surface.slice_params[names].to_numpy()
     on_bound = ((x == lower) | (x == upper)).any(axis=1)
     days = (surface.slice_params["T"] * 365.25).round().astype(int)
 
-    assert sorted(set(days[on_bound]) - {90}) == [7, 60, 180, 365]
+    assert sorted(days[on_bound]) == [7, 60, 90, 180, 365]
 
 
 def test_slices_with_butterfly_violations(surface: VolSurface):

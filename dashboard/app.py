@@ -92,7 +92,7 @@ st.sidebar.markdown("### Pipeline")
 st.sidebar.markdown(
     "1. **Data**: options chain ingestion and cleaning\n"
     "2. **IV engine**: Newton-Raphson with Brent fallback\n"
-    "3. **SVI fit**: multi-start L-BFGS-B calibration\n"
+    "3. **SVI fit**: multi-start L-BFGS-B, then least squares\n"
     "4. **Arbitrage checks**: Durrleman and calendar diagnostics\n"
     "5. **Greeks**: BS sensitivities from the fitted surface\n"
     "6. **Local vol**: Dupire's formula"
