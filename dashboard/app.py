@@ -192,11 +192,13 @@ def _generate_placeholder(today: pd.Timestamp) -> VolSurface:
 
 
 @st.cache_data(show_spinner="Fetching live options data …", ttl=300)
-def _load_live(symbol: str) -> VolSurface:
+def _load_live(symbol: str) -> tuple[VolSurface, bool]:
+    """Surface of the live chain, and whether its risk-free rate is the default."""
     from src.data_loader import load_options
 
     opts = load_options(symbol, use_cache=False)
-    return build_surface(opts.chains, opts.spot, opts.risk_free, opts.div_yield)
+    surface = build_surface(opts.chains, opts.spot, opts.risk_free, opts.div_yield)
+    return surface, opts.rate_is_default
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -222,11 +224,22 @@ def main() -> None:
     today = pd.Timestamp.now().normalize()
     if data_source == "Live (yfinance)":
         try:
-            surface = _load_live(symbol)
+            surface, rate_is_default = _load_live(symbol)
         except Exception as exc:
             st.error(f"Failed to load live data: {exc}")
             st.info("Falling back to placeholder data.")
             surface = _generate_placeholder(today)
+        else:
+            if rate_is_default:
+                st.info(
+                    f"The risk-free rate of {surface.risk_free:.2%} is a built-in default: "
+                    "FRED_API_KEY is not set or the request to FRED failed."
+                )
+            if surface.div_yield == 0.0:
+                st.info(
+                    "The dividend yield is set to zero: the dividend request failed or "
+                    "returned no dividend in the last 12 months."
+                )
     else:
         surface = _generate_placeholder(today)
 

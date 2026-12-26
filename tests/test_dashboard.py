@@ -7,7 +7,7 @@ the table or figure the panel would show.
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pandas as pd
 import pytest
+import streamlit as st
 from scipy.stats import norm
 from streamlit.testing.v1 import AppTest
 
@@ -285,6 +286,64 @@ def test_placeholder_mid_prices_lie_between_bid_and_ask(placeholder_chain):
 
     assert (chain["bid"] <= chain["mid_price"]).all()
     assert (chain["mid_price"] <= chain["ask"]).all()
+
+
+# ---------------------------------------------------------------------------
+# Defaults behind a live chain
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def live_notes(monkeypatch, tmp_path) -> Iterator[Callable[..., list[str]]]:
+    """Return a function that gives the notes of the live page.
+
+    Only the requests are replaced: the option chain, the dividends, and FRED,
+    which answers with *fred_rate* in percent or fails when it is None.
+    """
+    raw = make_synthetic_chain(dte_days=[30, 90]).rename(columns={"open_interest": "openInterest"})
+    monkeypatch.setattr(data_loader, "CACHE_DIR", tmp_path)
+
+    def run(api_key: str | None, fred_rate: float | None, dividend: float) -> list[str]:
+        def get_series(name):
+            if fred_rate is None:
+                raise ConnectionError("no answer")
+            return pd.Series([fred_rate])
+
+        paid = pd.Series([dividend], index=[pd.Timestamp.now() - pd.Timedelta(days=30)])
+        ticker = SimpleNamespace(dividends=paid)
+        monkeypatch.setattr(
+            data_loader, "fetch_raw_chain", lambda symbol: (ticker, raw, conftest.SPOT)
+        )
+        monkeypatch.setattr("fredapi.Fred", lambda api_key: SimpleNamespace(get_series=get_series))
+        if api_key is None:
+            monkeypatch.delenv("FRED_API_KEY", raising=False)
+        else:
+            monkeypatch.setenv("FRED_API_KEY", api_key)
+        st.cache_data.clear()
+        page = AppTest.from_file(str(APP_PATH), default_timeout=60).run()
+        page.sidebar.radio[0].set_value("Live (yfinance)").run()
+        assert not page.exception
+        assert not page.error or "Failed to load" not in page.error[0].value
+        return [note.value for note in page.info]
+
+    yield run
+    st.cache_data.clear()
+
+
+def test_default_rate_without_a_fred_key_is_noted(live_notes):
+    (note,) = live_notes(api_key=None, fred_rate=None, dividend=7.0)
+
+    assert "FRED" in note
+    assert "4.35%" in note
+
+
+def test_failed_fred_request_and_missing_dividend_are_noted(live_notes):
+    rate_note, dividend_note = live_notes(api_key="key", fred_rate=None, dividend=0.0)
+
+    assert "FRED" in rate_note
+    assert "dividend yield is set to zero" in dividend_note
+
+
+def test_rate_from_fred_equal_to_the_default_is_not_noted(live_notes):
+    assert live_notes(api_key="key", fred_rate=4.35, dividend=7.0) == []
 
 
 # ---------------------------------------------------------------------------
