@@ -303,9 +303,9 @@ def main() -> None:
                 "**Delta-space smile.** IV plotted against Black-Scholes "
                 "delta, a standard delta-space quoting convention. "
                 "Normalises across expiries so skew and convexity are directly "
-                "comparable. The 25Δ risk-reversal and butterfly shown here are "
-                "approximations, computed at fixed log-moneyness anchors rather "
-                "than solved exact-delta strikes."
+                "comparable. The 25Δ risk-reversal and butterfly are read at the "
+                "strikes where the fitted slice reaches 25Δ. A dash marks an "
+                "expiry whose fitted slice does not reach it."
             )
             render_delta_smile(chain, sp, surface.spot, surface.risk_free, surface.div_yield)
         with right2:

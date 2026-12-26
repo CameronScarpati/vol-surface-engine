@@ -3,9 +3,8 @@ Delta-space smile: implied volatility plotted against Black-Scholes delta.
 
 Volatility is often quoted in delta-space (e.g. "25-delta put vol") rather than
 strike-space.  This view normalises across expiries so skew and convexity are
-directly comparable.  The 25-delta risk-reversal and butterfly here are
-approximations: they are evaluated at fixed log-moneyness anchors rather than by
-solving for the exact 25-delta strikes.
+directly comparable.  The 25-delta risk-reversal and butterfly are read at the
+strikes where the fitted slice reaches 25 delta.
 """
 
 from __future__ import annotations
@@ -32,6 +31,33 @@ def _strike_to_delta(
     sqrt_T = np.sqrt(T)
     d1 = (np.log(S / K) + (r - q + 0.5 * sigma**2) * T) / (sigma * sqrt_T)
     return np.exp(-q * T) * norm.cdf(d1)
+
+
+def _delta_pillars(row: pd.Series, spot: float, r: float, q: float) -> tuple[float, float]:
+    """Log-moneyness of the 25-delta put and call on a fitted slice.
+
+    The first crossing on each side of the forward is taken, since the delta can
+    turn back in an extrapolated wing. NaN when a side never reaches 25 delta.
+    """
+    T = row["T"]
+    k = np.linspace(0.0, 1.0, 2001)
+    pillars = []
+    for side, target in ((-1.0, np.exp(-q * T) - 0.25), (1.0, 0.25)):
+        w = svi_total_variance(side * k, row["a"], row["b"], row["rho"], row["m"], row["sigma"])
+        iv = np.sqrt(np.maximum(w, 1e-12) / T)
+        strikes = spot * np.exp((r - q) * T + side * k)
+        beyond = side * (target - _strike_to_delta(spot, strikes, T, r, q, iv))
+        i = int(np.argmax(beyond >= 0.0))
+        if beyond[i] < 0.0 or i == 0:
+            pillars.append(np.nan)
+        else:
+            pillars.append(side * float(np.interp(0.0, beyond[i - 1 : i + 1], k[i - 1 : i + 1])))
+    return pillars[0], pillars[1]
+
+
+def _percent(value: float, spec: str = ".2%") -> str:
+    """*value* as a percentage, or a dash where it is missing."""
+    return f"{value:{spec}}" if np.isfinite(value) else "-"
 
 
 def render_delta_smile(
@@ -115,10 +141,8 @@ def render_delta_smile(
     for _, row in sorted_sp.iterrows():
         T = row["T"]
         dte = round(T * 365.25)
-        F = spot * np.exp((risk_free - div_yield) * T)
 
-        # Compute IV at standard delta pillars via SVI
-        # 25D put ~ k ≈ -0.15 to -0.25, 25D call ~ k ≈ 0.10 to 0.20, ATM ~ k=0
+        # Compute IV at the forward (k=0) and at the 25-delta strikes via SVI
         w_atm = float(
             np.squeeze(
                 svi_total_variance(0.0, row["a"], row["b"], row["rho"], row["m"], row["sigma"])
@@ -126,9 +150,7 @@ def render_delta_smile(
         )
         iv_atm = np.sqrt(max(w_atm, 0.0) / T)
 
-        # Approximate 25-delta strikes via SVI
-        k_25p = -0.20  # rough 25Δ put moneyness
-        k_25c = 0.15  # rough 25Δ call moneyness
+        k_25p, k_25c = _delta_pillars(row, spot, risk_free, div_yield)
 
         w_25p = float(
             np.squeeze(
@@ -140,8 +162,8 @@ def render_delta_smile(
                 svi_total_variance(k_25c, row["a"], row["b"], row["rho"], row["m"], row["sigma"])
             )
         )
-        iv_25p = np.sqrt(max(w_25p, 0.0) / T)
-        iv_25c = np.sqrt(max(w_25c, 0.0) / T)
+        iv_25p = np.sqrt(np.maximum(w_25p, 0.0) / T)
+        iv_25c = np.sqrt(np.maximum(w_25c, 0.0) / T)
 
         # Risk reversal (skew) and butterfly (convexity)
         rr_25 = iv_25c - iv_25p
@@ -151,10 +173,10 @@ def render_delta_smile(
             {
                 "DTE": dte,
                 "ATM IV": f"{iv_atm:.2%}",
-                "25Δ RR": f"{rr_25:+.2%}",
-                "25Δ BF": f"{bf_25:+.2%}",
-                "25Δ Put IV": f"{iv_25p:.2%}",
-                "25Δ Call IV": f"{iv_25c:.2%}",
+                "25Δ RR": _percent(rr_25, "+.2%"),
+                "25Δ BF": _percent(bf_25, "+.2%"),
+                "25Δ Put IV": _percent(iv_25p),
+                "25Δ Call IV": _percent(iv_25c),
             }
         )
 

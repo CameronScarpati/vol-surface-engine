@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import norm
 from streamlit.testing.v1 import AppTest
 
 from dashboard.components import (
@@ -23,6 +24,7 @@ from dashboard.components import (
     term_structure,
 )
 from src import data_loader
+from src.svi_fitter import svi_total_variance
 from tests import conftest
 from tests.conftest import DIV_YIELD, RISK_FREE, make_synthetic_chain
 
@@ -44,6 +46,21 @@ def make_slices(days: list[int], levels: list[float], b: float, rho: float = 0.0
             "sigma": 0.1,
         }
     )
+
+
+def make_skewed_slices(days: list[int]) -> pd.DataFrame:
+    """Slices of one skewed smile, near 20% at the money, whose total variance grows evenly."""
+    years = np.array(days) / 365.25
+    slices = make_slices(days, list(0.03 * years), b=0.0, rho=-0.5)
+    slices["b"] = 0.12 * years
+    return slices
+
+
+def fitted_iv(slices: pd.DataFrame, i: int, k: np.ndarray | float) -> np.ndarray:
+    """Implied volatility of the i-th slice at log-moneyness *k*."""
+    row = slices.iloc[i]
+    w = svi_total_variance(k, row["a"], row["b"], row["rho"], row["m"], row["sigma"])
+    return np.sqrt(w / row["T"])
 
 
 @pytest.fixture
@@ -142,6 +159,57 @@ def test_25_delta_markers_sit_at_their_call_delta(delta_markers):
 
 def test_at_the_money_marker_sits_at_half(delta_markers):
     assert delta_markers["ATM"] == pytest.approx(0.50, abs=0.02)
+
+
+def test_25_delta_strikes_have_a_delta_of_a_quarter():
+    r, q = 0.0435, 0.013
+    slices = make_skewed_slices([7, 14, 30, 60, 90, 180, 365])
+
+    for i, row in slices.iterrows():
+        T = row["T"]
+        k = np.array(delta_smile._delta_pillars(row, SPOT, r, q))
+        total_vol = fitted_iv(slices, i, k) * np.sqrt(T)
+        d1 = -k / total_vol + total_vol / 2.0
+        put_delta = -np.exp(-q * T) * norm.cdf(-d1[0])
+        call_delta = np.exp(-q * T) * norm.cdf(d1[1])
+
+        assert k[0] < 0.0 < k[1]
+        assert (put_delta, call_delta) == pytest.approx((-0.25, 0.25), abs=0.005)
+
+
+def test_skew_table_agrees_with_the_plotted_smile(record):
+    days = [7, 30, 90, 365]
+    recorder = record(delta_smile)
+
+    delta_smile.render_delta_smile(pd.DataFrame(), make_skewed_slices(days), SPOT, 0.0, 0.0)
+
+    table = recorder.dataframe.call_args.args[0]
+    assert list(table) == ["DTE", "ATM IV", "25Δ RR", "25Δ BF", "25Δ Put IV", "25Δ Call IV"]
+    assert table["DTE"].tolist() == days
+    shown = table.drop(columns="DTE").apply(lambda column: column.str.rstrip("%").astype(float))
+    lines = recorder.plotly_chart.call_args.args[0].data
+    # Delta falls along each line; np.interp needs it rising.
+    call_iv, put_iv = np.transpose(
+        [100 * np.interp([0.25, 0.75], line.x[::-1], line.y[::-1]) for line in lines]
+    )
+    assert shown["25Δ Put IV"].tolist() == pytest.approx(put_iv, abs=0.02)
+    assert shown["25Δ Call IV"].tolist() == pytest.approx(call_iv, abs=0.02)
+    assert shown["25Δ RR"].tolist() == pytest.approx(call_iv - put_iv, abs=0.04)
+    butterfly = (call_iv + put_iv) / 2 - shown["ATM IV"]
+    assert shown["25Δ BF"].tolist() == pytest.approx(butterfly.tolist(), abs=0.04)
+
+
+def test_expiry_that_never_reaches_25_delta_shows_dashes(record):
+    # At a total variance of 2.5 the call delta is 0.79 at the forward and still
+    # 0.56 at k = 1.
+    recorder = record(delta_smile)
+
+    delta_smile.render_delta_smile(
+        pd.DataFrame(), make_slices([365], [2.5], b=1e-9), SPOT, 0.0, 0.0
+    )
+
+    row = recorder.dataframe.call_args.args[0].iloc[0]
+    assert row.filter(like="25Δ").tolist() == ["-"] * 4
 
 
 # ---------------------------------------------------------------------------
