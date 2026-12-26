@@ -3,8 +3,8 @@
 Runs the full pipeline (clean chain -> IV extraction -> SVI calibration
 -> arbitrage diagnostics) on the checked-in synthetic chain at
 data/spy_options.parquet, entirely offline, and renders three PNGs into
-docs/. The synthetic chain is deterministic (seeded generator), so the
-figures are reproducible byte-for-byte in content.
+docs/. The chain is fixed; the fits, and so the figures, can differ
+slightly between processors.
 
 Usage:
     pip install matplotlib  # dev extra: pip install -e ".[dev]"
@@ -29,9 +29,9 @@ from src.svi_fitter import SVIParams, interpolate_surface, svi_total_variance
 
 DOCS_DIR = Path(__file__).resolve().parent.parent / "docs"
 
-# Fixed categorical series colors (colorblind-validated order), plus
+# Fixed categorical series colors, each at least 3 to 1 on white, plus
 # neutral ink and surface tones shared by all three figures.
-SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
+SERIES = ["#2a78d6", "#eb6834", "#996677", "#220044"]
 INK = "#0b0b0b"
 INK_SOFT = "#52514e"
 SURFACE = "#ffffff"
@@ -114,7 +114,7 @@ def fig_smile_fits(surface, chosen, out_path):
         fontsize=9,
         title_fontsize=9,
         labelcolor=INK_SOFT,
-        loc="upper right",
+        loc="upper center",
     )
     fig.tight_layout()
     fig.savefig(out_path, facecolor=SURFACE)
@@ -197,7 +197,7 @@ def fig_durrleman(chosen, out_path):
         fontsize=9,
         title_fontsize=9,
         labelcolor=INK_SOFT,
-        loc="upper right",
+        loc="best",
     )
     fig.tight_layout()
     fig.savefig(out_path, facecolor=SURFACE)
