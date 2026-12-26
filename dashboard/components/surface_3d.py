@@ -86,6 +86,17 @@ def _adaptive_iv_cap(fitted_iv_grid: np.ndarray) -> float:
     return max(p95 * 1.5, 0.80)
 
 
+def _axis_range(*plotted: np.ndarray) -> list[float]:
+    """Vertical axis range that holds every plotted value, with a 5% margin."""
+    values = np.concatenate([np.ravel(z) for z in plotted])
+    values = values[np.isfinite(values)]
+    if values.size == 0:
+        return [0.0, 0.50]
+    lo, hi = float(values.min()), float(values.max())
+    margin = max(0.05 * (hi - lo), 1e-3)
+    return [lo - margin, hi + margin]
+
+
 def _get_market_iv_points(
     chain: pd.DataFrame,
     slice_params: pd.DataFrame,
@@ -234,7 +245,7 @@ def _render_fitted_surface(
     z_lo = max(float(np.percentile(z_flat, 2)), 0.0)
     z_hi = float(np.percentile(z_flat, 98)) * 1.2
     z_hi = max(z_hi, 0.10)
-    z_range = [z_lo, z_hi]
+    color_range = [z_lo, z_hi]
 
     fig = go.Figure(
         data=[
@@ -244,8 +255,8 @@ def _render_fitted_surface(
                 z=fit_iv,
                 colorscale=BLUES_SCALE,
                 colorbar=dict(title="IV", tickformat=".3f"),
-                cmin=z_range[0],
-                cmax=z_range[1],
+                cmin=color_range[0],
+                cmax=color_range[1],
                 hovertemplate=(
                     "Strike: %{x:.1f}<br>DTE: %{y:.0f} days<br>IV: %{z:.4f}<extra></extra>"
                 ),
@@ -258,7 +269,7 @@ def _render_fitted_surface(
             xaxis_title="Strike",
             yaxis_title="Days to Expiry",
             zaxis_title="Implied Volatility",
-            zaxis=dict(range=z_range),
+            zaxis=dict(range=_axis_range(fit_iv)),
             camera=dict(eye=dict(x=1.5, y=-1.8, z=0.8)),
         ),
         margin=dict(l=0, r=0, t=30, b=0),
@@ -293,7 +304,7 @@ def _render_market_iv(
         z_lo = min(z_lo, max(mkt_lo * 0.9, 0.0))
         z_hi = max(z_hi, mkt_hi * 1.1)
     z_hi = max(z_hi, 0.10)
-    z_range = [z_lo, z_hi]
+    color_range = [z_lo, z_hi]
 
     # Semi-transparent fitted surface for context
     fig.add_trace(
@@ -326,8 +337,8 @@ def _render_market_iv(
                     color=mkt_ivs,
                     colorscale=BLUES_SCALE,
                     colorbar=dict(title="Market IV", tickformat=".3f"),
-                    cmin=z_range[0],
-                    cmax=z_range[1],
+                    cmin=color_range[0],
+                    cmax=color_range[1],
                 ),
                 name="Market IV",
                 hovertemplate=(
@@ -345,7 +356,7 @@ def _render_market_iv(
             xaxis_title="Strike",
             yaxis_title="Days to Expiry",
             zaxis_title="Implied Volatility",
-            zaxis=dict(range=z_range),
+            zaxis=dict(range=_axis_range(fit_iv, mkt_ivs)),
             camera=dict(eye=dict(x=1.5, y=-1.8, z=0.8)),
         ),
         margin=dict(l=0, r=0, t=30, b=0),
@@ -381,7 +392,7 @@ def _render_residual(
         return
 
     abs_max = max(float(np.percentile(np.abs(resid_valid), 95)), 0.005)
-    z_range = [-abs_max, abs_max]
+    color_range = [-abs_max, abs_max]
 
     # Zero-plane for reference
     fit_flat = fit_iv[np.isfinite(fit_iv)]
@@ -412,8 +423,8 @@ def _render_residual(
                 color=resid_valid,
                 colorscale="RdBu_r",
                 colorbar=dict(title="Residual", tickformat=".4f"),
-                cmin=z_range[0],
-                cmax=z_range[1],
+                cmin=color_range[0],
+                cmax=color_range[1],
             ),
             name="Residual",
             hovertemplate=(
@@ -427,7 +438,7 @@ def _render_residual(
             xaxis_title="Strike",
             yaxis_title="Days to Expiry",
             zaxis_title="Residual (Market − Fitted)",
-            zaxis=dict(range=z_range),
+            zaxis=dict(range=_axis_range(np.zeros(1), resid_valid)),
             camera=dict(eye=dict(x=1.5, y=-1.8, z=0.8)),
         ),
         margin=dict(l=0, r=0, t=30, b=0),

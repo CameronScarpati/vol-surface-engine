@@ -46,11 +46,13 @@ def render_residual_heatmap(
     bucket_size = max(1.0, round(strike_range / n_buckets))
     df["strike_bucket"] = (df["strike"] / bucket_size).round() * bucket_size
 
+    # A mean would let residuals of opposite sign in one cell cancel, so each
+    # cell shows its largest residual, with its sign.
     pivot = df.pivot_table(
         values="residual",
         index="DTE",
         columns="strike_bucket",
-        aggfunc="mean",
+        aggfunc=lambda residuals: residuals.loc[residuals.abs().idxmax()],
     )
 
     pivot = pivot.sort_index(ascending=False)
@@ -76,7 +78,9 @@ def render_residual_heatmap(
             zmin=-abs_max,
             zmax=abs_max,
             colorbar=dict(title="Residual IV"),
-            hovertemplate=("Strike: %{x:.0f}<br>DTE: %{y}d<br>Residual: %{z:.4f}<extra></extra>"),
+            hovertemplate=(
+                "Strike: %{x:.0f}<br>DTE: %{y}d<br>Largest residual: %{z:.4f}<extra></extra>"
+            ),
             connectgaps=False,
         )
     )

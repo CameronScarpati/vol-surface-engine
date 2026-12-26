@@ -5,8 +5,8 @@ Run with:
     streamlit run dashboard/app.py
 
 The dashboard supports two modes:
-1. **Live mode**: fetches real SPY options data via yfinance and runs the
-   full pipeline (data → IV → SVI → arbitrage diagnostics).
+1. **Live mode**: downloads the options chain of the chosen ticker via
+   yfinance and runs the full pipeline (data → IV → SVI → arbitrage diagnostics).
 2. **Placeholder mode**: uses synthetic data to demonstrate visualisations
    without any network dependency.
 """
@@ -78,7 +78,7 @@ data_source = st.sidebar.radio(
     "Data source",
     ["Placeholder (synthetic)", "Live (yfinance)"],
     index=0,
-    help="Placeholder uses synthetic BS prices; Live fetches real SPY data.",
+    help="Placeholder uses synthetic BS prices; Live downloads the ticker's chain.",
 )
 
 if data_source == "Live (yfinance)":
@@ -101,9 +101,10 @@ st.sidebar.markdown(
 st.sidebar.markdown("---")
 st.sidebar.markdown("**Author:** Cameron Scarpati\n\nVanderbilt CS + Mathematics")
 st.sidebar.markdown(
-    "[Gatheral (2004)](https://doi.org/10.1002/wilm.10201) · "
-    "[Durrleman (2005)](https://www.princeton.edu/~durrleman/) · "
-    "[Dupire (1994)](https://doi.org/10.3905/jod.1994.407887)"
+    "Gatheral (2004) · "
+    "[Gatheral & Jacquier (2014)](https://doi.org/10.1080/14697688.2013.819986) · "
+    "[Durrleman (2010)](https://doi.org/10.1007/s00780-009-0112-1) · "
+    "Dupire (1994)"
 )
 
 
@@ -112,16 +113,19 @@ st.sidebar.markdown(
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-@st.cache_data(show_spinner="Generating synthetic surface \u2026")
-def _generate_placeholder() -> VolSurface:
+@st.cache_data(show_spinner="Generating synthetic surface \u2026", max_entries=1)
+def _generate_placeholder(today: pd.Timestamp) -> VolSurface:
     """Build a synthetic volatility surface from a known smile formula.
 
-    Mirrors scripts/generate_synthetic_data.py: an ATM term structure with
-    short-dated contango, a maturity-dependent negative skew, and a smile
-    term. That formula produces realistic SPY-like levels (roughly 19%
-    ATM at 7 days easing to 16% at one year) and is known to admit clean
-    SVI fits, so the demo surface looks like the real pipeline output
-    without any network dependency.
+    The expiries are dated from *today*, which is also the cache key, so a
+    server that keeps running does not show expiries in the past.
+
+    Mirrors scripts/generate_synthetic_data.py: an inverted ATM term
+    structure, a maturity-dependent negative skew, and a smile term.
+    That formula produces realistic SPY-like levels (roughly 19% ATM at 7
+    days easing to 16% at one year) and is known to admit clean SVI fits,
+    so the demo surface looks like the real pipeline output without any
+    network dependency.
     """
     spot = 585.0
     r = 0.0435
@@ -137,10 +141,9 @@ def _generate_placeholder() -> VolSurface:
 
     rng = np.random.default_rng(42)
     rows: list[dict] = []
-    now = pd.Timestamp.now().normalize()  # midnight today, consistent per expiry
 
     for T in T_values:
-        expiry_date = now + pd.Timedelta(days=round(float(T) * 365.25))
+        expiry_date = today + pd.Timedelta(days=round(float(T) * 365.25))
         # Quote strikes inside a maturity-appropriate band
         moneyness_range = min(0.05 + 0.25 * np.sqrt(T), 0.35)
         n_strikes = max(15, int(40 * np.sqrt(T)))
@@ -156,6 +159,8 @@ def _generate_placeholder() -> VolSurface:
 
             for otype in ["call", "put"]:
                 price = bs_price(spot, K, T, r, q, iv_noisy, otype)
+                if price < 0.01:  # under one cent, the bid would exceed the mid
+                    continue
                 spread = max(0.02, price * rng.uniform(0.02, 0.08))
                 bid = max(0.01, price - spread / 2)
                 ask = price + spread / 2
@@ -188,11 +193,13 @@ def _generate_placeholder() -> VolSurface:
 
 
 @st.cache_data(show_spinner="Fetching live options data …", ttl=300)
-def _load_live(symbol: str) -> VolSurface:
+def _load_live(symbol: str) -> tuple[VolSurface, bool]:
+    """Surface of the live chain, and whether its risk-free rate is the default."""
     from src.data_loader import load_options
 
     opts = load_options(symbol, use_cache=False)
-    return build_surface(opts.chains, opts.spot, opts.risk_free, opts.div_yield)
+    surface = build_surface(opts.chains, opts.spot, opts.risk_free, opts.div_yield)
+    return surface, opts.rate_is_default
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -207,7 +214,7 @@ def main() -> None:
     st.markdown(
         "Constructs an implied volatility surface by fitting the "
         "**SVI parameterization** (Gatheral 2004) to market options data, then "
-        "checks **no-butterfly arbitrage** via the Durrleman (2005) condition and "
+        "checks **no-butterfly arbitrage** via the Durrleman (2004) condition and "
         "**no-calendar-spread arbitrage** via total-variance monotonicity and reports "
         "any violations as diagnostics. The fitted surface is then used to derive "
         "**Black-Scholes Greeks** and **Dupire local volatility**. This is a learning "
@@ -215,15 +222,27 @@ def main() -> None:
     )
 
     # Load data
+    today = pd.Timestamp.now().normalize()
     if data_source == "Live (yfinance)":
         try:
-            surface = _load_live(symbol)
+            surface, rate_is_default = _load_live(symbol)
         except Exception as exc:
             st.error(f"Failed to load live data: {exc}")
             st.info("Falling back to placeholder data.")
-            surface = _generate_placeholder()
+            surface = _generate_placeholder(today)
+        else:
+            if rate_is_default:
+                st.info(
+                    f"The risk-free rate of {surface.risk_free:.2%} is a built-in default: "
+                    "FRED_API_KEY is not set or the request to FRED failed."
+                )
+            if surface.div_yield == 0.0:
+                st.info(
+                    "The dividend yield is set to zero: the dividend request failed or "
+                    "returned no dividend in the last 12 months."
+                )
     else:
-        surface = _generate_placeholder()
+        surface = _generate_placeholder(today)
 
     chain = surface.chain
     sp = surface.slice_params
@@ -298,9 +317,9 @@ def main() -> None:
                 "**Delta-space smile.** IV plotted against Black-Scholes "
                 "delta, a standard delta-space quoting convention. "
                 "Normalises across expiries so skew and convexity are directly "
-                "comparable. The 25Δ risk-reversal and butterfly shown here are "
-                "approximations, computed at fixed log-moneyness anchors rather "
-                "than solved exact-delta strikes."
+                "comparable. The 25Δ risk-reversal and butterfly are read at the "
+                "strikes where the fitted slice reaches 25Δ. A dash marks an "
+                "expiry whose fitted slice does not reach it."
             )
             render_delta_smile(chain, sp, surface.spot, surface.risk_free, surface.div_yield)
         with right2:
@@ -333,8 +352,9 @@ def main() -> None:
     with tab_localvol:
         st.caption(
             "**Local volatility (Dupire).** σ_loc(K, T) computed from the fitted "
-            "implied volatility surface via Dupire's formula. Values outside "
-            "0.02 to 0.80 are masked as numerically unstable and the result is "
+            "implied volatility surface via Dupire's formula. A cell is blank where "
+            "total variance falls with maturity, where the Durrleman g(k) is at most 0.01, or "
+            "where the value lies outside 0.02 to 0.80. The result is "
             "Gaussian-smoothed, so this is a display estimate of the "
             "instantaneous volatility the fitted surface implies."
         )
@@ -345,7 +365,7 @@ def main() -> None:
         st.caption(
             "**Arbitrage diagnostics.** Static no-arbitrage conditions checked "
             "across the surface. *Butterfly arbitrage* is checked via the "
-            "Durrleman (2005) condition, which requires the risk-neutral density "
+            "Durrleman (2004) condition, which requires the risk-neutral density "
             "to be non-negative at every strike. *Calendar-spread arbitrage* "
             "ensures total variance is non-decreasing in time to expiry."
         )

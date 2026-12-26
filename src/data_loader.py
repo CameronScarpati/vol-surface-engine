@@ -55,6 +55,9 @@ class OptionsData:
     risk_free: float  # Annualized risk-free rate
     div_yield: float  # Annualized continuous dividend yield
     chains: pd.DataFrame  # See column spec below
+    # True when a download got no rate from FRED. A cached chain does not record
+    # where its rate came from, so it is always False there.
+    rate_is_default: bool = False
 
     # Required columns after cleaning:
     #   expiry (datetime), strike (float), option_type (str: 'call'|'put'),
@@ -66,10 +69,11 @@ class OptionsData:
 # ---------------------------------------------------------------------------
 # Risk-free rate
 # ---------------------------------------------------------------------------
-def fetch_risk_free_rate() -> float:
+def fetch_risk_free_rate() -> float | None:
     """Fetch 3-month T-bill rate from FRED.
 
-    Falls back to ``DEFAULT_RISK_FREE_RATE`` on failure.
+    Returns ``None`` without an API key or when the request fails;
+    ``load_options`` then uses ``DEFAULT_RISK_FREE_RATE``.
     """
     try:
         import os
@@ -79,7 +83,7 @@ def fetch_risk_free_rate() -> float:
         api_key = os.environ.get("FRED_API_KEY")
         if api_key is None:
             logger.info("FRED_API_KEY not set; using default risk-free rate")
-            return DEFAULT_RISK_FREE_RATE
+            return None
 
         fred = Fred(api_key=api_key)
         # DGS3MO = 3-Month Treasury Constant Maturity Rate (% annualized)
@@ -93,7 +97,7 @@ def fetch_risk_free_rate() -> float:
             "Could not fetch risk-free rate from FRED; using default %.4f",
             DEFAULT_RISK_FREE_RATE,
         )
-        return DEFAULT_RISK_FREE_RATE
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -382,7 +386,8 @@ def load_options(
         return OptionsData(spot=spot, risk_free=risk_free, div_yield=div_yield, chains=df)
 
     ticker, raw, spot = fetch_raw_chain(symbol)
-    risk_free = fetch_risk_free_rate()
+    fetched_rate = fetch_risk_free_rate()
+    risk_free = DEFAULT_RISK_FREE_RATE if fetched_rate is None else fetched_rate
     div_yield = estimate_dividend_yield(ticker, spot)
 
     chains = clean_chain(raw, spot, risk_free, div_yield)
@@ -394,4 +399,10 @@ def load_options(
         )
     save_parquet(chains, cache_path)
 
-    return OptionsData(spot=spot, risk_free=risk_free, div_yield=div_yield, chains=chains)
+    return OptionsData(
+        spot=spot,
+        risk_free=risk_free,
+        div_yield=div_yield,
+        chains=chains,
+        rate_is_default=fetched_rate is None,
+    )

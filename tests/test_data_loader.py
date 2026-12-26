@@ -85,7 +85,12 @@ class TestCleanChain:
 
     def test_filters_deep_otm(self):
         raw = _make_raw_chain()
+        raw["volume"] = 100
+        raw["openInterest"] = 100
+        raw.loc[raw.index[-1], "strike"] = 900.0
         result = clean_chain(raw, 500.0, 0.04, 0.01, max_log_moneyness=0.5)
+        # The 20 rows of the 1-day expiry go as well
+        assert len(result) == len(raw) - 21
         log_m = np.log(result["strike"] / 500.0)
         assert (log_m.abs() <= 0.5).all()
 
@@ -124,26 +129,26 @@ class TestCleanChain:
         raw = _make_raw_chain(n_strikes=5)
         raw["volume"] = 100
         raw["openInterest"] = 100
+        raw["ask"] = 1.05 * raw["bid"]
         # Make one row with a very wide spread
-        raw.loc[raw.index[0], "bid"] = 0.01
-        raw.loc[raw.index[0], "ask"] = 100.0
+        raw.loc[raw.index[-1], "bid"] = 0.01
+        raw.loc[raw.index[-1], "ask"] = 100.0
         result = clean_chain(raw, 500.0, 0.04, 0.01)
-        if len(result) > 0:
-            assert result["low_confidence"].dtype == bool
+        assert result["low_confidence"].dtype == bool
+        assert result.loc[result["low_confidence"], "ask"].tolist() == [100.0]
 
     def test_sorted_output(self):
         raw = _make_raw_chain()
         raw["volume"] = 100
         raw["openInterest"] = 100
+        raw = raw.sample(frac=1.0, random_state=0)
         result = clean_chain(raw, 500.0, 0.04, 0.01)
-        if len(result) > 1:
-            # Should be sorted by expiry, option_type, strike
-            is_sorted = (
-                result[["expiry", "option_type", "strike"]]
-                .apply(tuple, axis=1)
-                .is_monotonic_increasing
-            )
-            assert is_sorted
+        assert len(result) > 1
+        # Should be sorted by expiry, option_type, strike
+        is_sorted = (
+            result[["expiry", "option_type", "strike"]].apply(tuple, axis=1).is_monotonic_increasing
+        )
+        assert is_sorted
 
     def test_S_r_q_columns(self):
         raw = _make_raw_chain()
@@ -161,11 +166,12 @@ class TestCleanChain:
         raw["volume"] = 100
         raw["openInterest"] = 100
         # Force crossed quote
-        raw.loc[raw.index[0], "bid"] = 10.0
-        raw.loc[raw.index[0], "ask"] = 5.0
+        raw.loc[raw.index[-1], "bid"] = 10.0
+        raw.loc[raw.index[-1], "ask"] = 5.0
         result = clean_chain(raw, 500.0, 0.04, 0.01)
-        if len(result) > 0:
-            assert (result["bid"] < result["ask"]).all()
+        # The 10 rows of the 1-day expiry go as well
+        assert len(result) == len(raw) - 11
+        assert (result["bid"] < result["ask"]).all()
 
 
 # ---------------------------------------------------------------------------

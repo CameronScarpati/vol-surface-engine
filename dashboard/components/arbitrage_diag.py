@@ -12,7 +12,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from dashboard.components.helpers import expiry_line_colors
+from dashboard.components.helpers import expiry_line_colors, expiry_line_dash
 from src.arbitrage import (
     ArbitrageDiagnostics,
     durrleman_condition,
@@ -86,7 +86,7 @@ def _render_butterfly(
                 y=g,
                 mode="lines",
                 name=f"{dte}d {'✓' if is_free else '✗'}",
-                line=dict(width=2, color=line_colors[trace_i]),
+                line=dict(width=2, color=line_colors[trace_i], dash=expiry_line_dash(trace_i)),
             )
         )
 

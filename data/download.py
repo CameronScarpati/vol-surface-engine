@@ -80,7 +80,7 @@ def main() -> None:
     for _, row in surface.slice_params.iterrows():
         dte = round(row["T"] * 365.25)
         print(
-            f"  {'':12} {dte:>5}d {row['rmse']:>10.6f} {row['r_squared']:>8.4f} {int(row['n_points']):>7}"
+            f"  {str(row['expiry'])[:10]:<12} {dte:>4}d {row['rmse']:>10.6f} {row['r_squared']:>8.4f} {int(row['n_points']):>7}"
         )
 
     # Arbitrage status
