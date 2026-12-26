@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from itertools import combinations
 
 import numpy as np
 import pandas as pd
@@ -113,6 +114,8 @@ _OUTLIER_WINDOW = 7
 _OUTLIER_MULTIPLE = 5.0
 _OUTLIER_MIN_SCALE = 0.005  # half a volatility point, so exact quotes are not over-filtered
 _MIN_STRIKES = 5  # the fewest strikes an SVI slice can be fitted to
+_TRIM_MIN_QUOTES = 10  # from this many quotes on, two bad ones per window are allowed for
+_TRIM_SUBSETS = np.array(list(combinations(range(_OUTLIER_WINDOW), _OUTLIER_WINDOW - 2)))
 
 
 def _local_deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
@@ -139,6 +142,29 @@ def _local_deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     return deviations
 
 
+def _trimmed_deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
+    """Deviation of each quote from a quadratic through the best five of its window.
+
+    The five of the seven quotes that lie closest to a common quadratic are
+    used, so two bad quotes side by side do not pull the curve to themselves.
+    """
+    n = len(k)
+    deviations = np.zeros(n)
+    for i in range(n):
+        start = min(max(i - _OUTLIER_WINDOW // 2, 0), n - _OUTLIER_WINDOW)
+        window = slice(start, start + _OUTLIER_WINDOW)
+        x = k[window] - k[i]
+        basis = np.vander(x / (np.abs(x).max() or 1.0), 3)
+        q, r = np.linalg.qr(basis[_TRIM_SUBSETS])
+        y = iv[window][_TRIM_SUBSETS]
+        proj = np.einsum("sij,si->sj", q, y)
+        cost = np.sum((y - np.einsum("sij,sj->si", q, proj)) ** 2, axis=1)
+        cost[np.abs(r[:, 2, 2]) < 1e-6] = np.inf
+        best = int(np.argmin(cost))
+        deviations[i] = abs(iv[i] - np.linalg.solve(r[best].T, basis[i - start]) @ proj[best])
+    return deviations
+
+
 def _smile_outliers(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     """Positions of the quotes of one expiry that stand off the smile around them.
 
@@ -147,20 +173,37 @@ def _smile_outliers(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     that would remain (at least ``_OUTLIER_MIN_SCALE``). The comparison is
     local, so the level of a steep wing does not count against its quotes. At
     least ``_MIN_STRIKES`` distinct strikes are always kept.
+
+    From ``_TRIM_MIN_QUOTES`` quotes on, the deviations allow for two bad quotes
+    side by side. Three bad neighbours can still be missed.
     """
-    kept = np.argsort(k, kind="stable")
+    order = np.argsort(k, kind="stable")
+    kept = order
     outliers: list[int] = []
     while len(kept) > _MIN_STRIKES:
-        deviations = _local_deviations(k[kept], iv[kept])
+        measure = _trimmed_deviations if len(kept) >= _TRIM_MIN_QUOTES else _local_deviations
+        deviations = measure(k[kept], iv[kept])
         worst = int(np.argmax(deviations))
         rest = np.delete(kept, worst)
         if len(np.unique(k[rest])) < _MIN_STRIKES:
             break
-        scale = max(float(np.median(_local_deviations(k[rest], iv[rest]))), _OUTLIER_MIN_SCALE)
+        if len(rest) < _TRIM_MIN_QUOTES:
+            measure = _local_deviations
+        scale = max(float(np.median(measure(k[rest], iv[rest]))), _OUTLIER_MIN_SCALE)
         if deviations[worst] <= _OUTLIER_MULTIPLE * scale:
             break
         outliers.append(int(kept[worst]))
         kept = rest
+
+    # The trimmed curve also sets some correct quotes aside. One comes back when it
+    # lies near the curve through all the quotes that are left around it.
+    for quote in outliers[::-1]:
+        scale = max(float(np.median(_local_deviations(k[kept], iv[kept]))), _OUTLIER_MIN_SCALE)
+        trial = order[np.isin(order, [*kept, quote])]
+        deviation = _local_deviations(k[trial], iv[trial])[trial == quote].item()
+        if deviation <= _OUTLIER_MULTIPLE * scale:
+            outliers.remove(quote)
+            kept = trial
     return np.array(outliers, dtype=int)
 
 
@@ -192,7 +235,7 @@ def build_surface(
     logger.info("Building volatility surface (%d options)", len(chain))
 
     # Step 0: Select OTM options only (calls K > F, puts K < F).
-    # OTM options have higher vega and more reliable IV extraction.
+    # An OTM price holds no intrinsic value, so it determines the IV more reliably.
     # At-the-money options (|k| < 0.005) are kept for both types.
     F = chain["S"] * np.exp((chain["r"] - chain["q"]) * chain["T"])
     k = np.log(chain["strike"] / F)
@@ -227,7 +270,7 @@ def build_surface(
 
     # (a) Moneyness filter: discard far OTM and deep ITM.
     #     Uses asymmetric bounds per option type.  If the initial bounds
-    #     would leave fewer than 5 options in a slice, widen them.
+    #     would leave fewer than 5 strikes in a slice, skip them there.
     is_call = chain_iv["option_type"] == "call"
 
     # Start with standard bounds but adapt per slice
@@ -239,14 +282,14 @@ def build_surface(
         | (~is_call & ((k > k_put_hi) | (k < k_put_lo)))
     )
 
-    # Check per-slice survival: if fewer than 5 options survive in a slice,
+    # Check per-slice survival: if fewer than 5 strikes survive in a slice,
     # don't apply the moneyness filter for that slice.
     n_far_adjusted = 0
     for T_val in chain_iv["T"].unique():
         slice_mask = chain_iv["T"] == T_val
         slice_has_iv = slice_mask & has_iv
         slice_too_far = slice_mask & too_far
-        n_surviving = slice_has_iv.sum() - slice_too_far.sum()
+        n_surviving = chain_iv.loc[slice_has_iv & ~slice_too_far, "strike"].nunique()
         if n_surviving < 5:
             # Keep all IVs for this slice — not enough survive the filter
             too_far = too_far & ~slice_mask

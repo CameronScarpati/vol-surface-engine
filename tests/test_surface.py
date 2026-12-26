@@ -8,7 +8,7 @@ import pytest
 
 from src.arbitrage import ArbitrageDiagnostics
 from src.iv_engine import bs_price
-from src.surface import NoFittedSliceError, VolSurface, build_surface
+from src.surface import NoFittedSliceError, VolSurface, _smile_outliers, build_surface
 from tests.conftest import DIV_YIELD, RISK_FREE, SPOT, make_synthetic_chain
 
 MATURITY = 30 / 365.25
@@ -92,6 +92,24 @@ def test_one_fitted_slice_is_enough():
     assert list(surface.slice_params["expiry"]) == [long]
 
 
+def test_a_call_and_a_put_at_one_strike_count_once():
+    """Three strikes near the money hold six options, too few to drop the far strikes."""
+    near = [559, 560, 561]
+    chain = make_chain([340, 370, *near, 800, 830, 860], lambda k: 0.80 - 0.1 * k)
+    other_type = chain[chain["strike"].isin(near)].copy()
+    other_type["option_type"] = other_type["option_type"].map({"call": "put", "put": "call"})
+    other_type["mid_price"] = [
+        bs_price(SPOT, K, MATURITY, 0.0, 0.0, 0.80 - 0.1 * np.log(K / SPOT), option_type)
+        for K, option_type in zip(other_type["strike"], other_type["option_type"], strict=True)
+    ]
+    three_strikes = pd.concat([chain[chain["strike"].isin(near)], other_type])
+    three_strikes = three_strikes.assign(expiry=pd.Timestamp("2026-03-01"), T=2 * MATURITY)
+
+    surface = build_surface(pd.concat([chain, other_type, three_strikes]), SPOT, 0.0, 0.0)
+
+    assert surface.slice_params["n_points"].tolist() == [8]
+
+
 # ---------------------------------------------------------------------------
 # Outlier filter
 # ---------------------------------------------------------------------------
@@ -146,13 +164,42 @@ def test_one_bad_quote_among_seven_is_dropped(bad_strike):
     assert dropped.tolist() == [bad_strike]
 
 
+def test_two_bad_neighbours_on_a_steep_smile_are_dropped():
+    k = np.log(np.arange(500, 621, 5) / SPOT)
+    smile = np.array([steep_wing_iv(x) for x in k])
+    pairs = [[i, i + 1] for i in range(len(k) - 1)]
+    assert len(pairs) == 24
+
+    dropped = []
+    for pair in pairs:
+        iv = smile.copy()
+        iv[pair] += 0.10
+        dropped.append(sorted(_smile_outliers(k, iv).tolist()))
+
+    assert dropped == pairs
+
+
+def test_noisy_quotes_without_a_bad_one_are_kept():
+    """One volatility point of noise costs less than one quote in a hundred."""
+    k = np.linspace(-0.2, 0.15, 25)
+    dropped = 0
+    for seed in range(200):
+        noise = np.random.default_rng(seed).normal(0.0, 0.01, len(k))
+        dropped += len(_smile_outliers(k, 0.15 - 0.3 * k + noise))
+
+    assert dropped < 50  # of 5000 quotes
+
+
 def test_outlier_filter_keeps_five_strikes():
-    def smile(k: float) -> float:
-        return 0.60 if k == 0.0 else 0.20
+    """Six quotes at five strikes: the one that stands off is still needed."""
+    strikes = [540, 550, 560, 570, 580]
+    chain = make_chain(strikes, lambda k: 0.60 if k < np.log(545 / SPOT) else 0.20)
+    at_the_money_put = chain[chain["strike"] == SPOT].assign(option_type="put")
 
-    surface = build_surface(make_chain(range(540, 581, 10), smile), SPOT, 0.0, 0.0)
+    surface = build_surface(pd.concat([chain, at_the_money_put]), SPOT, 0.0, 0.0)
 
-    assert surface.chain["iv"].notna().sum() == 5
+    assert surface.chain["iv"].notna().sum() == 6
+    assert surface.slice_params["n_points"].tolist() == [5]
 
 
 # ---------------------------------------------------------------------------
