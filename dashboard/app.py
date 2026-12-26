@@ -112,16 +112,19 @@ st.sidebar.markdown(
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-@st.cache_data(show_spinner="Generating synthetic surface \u2026")
-def _generate_placeholder() -> VolSurface:
+@st.cache_data(show_spinner="Generating synthetic surface \u2026", max_entries=1)
+def _generate_placeholder(today: pd.Timestamp) -> VolSurface:
     """Build a synthetic volatility surface from a known smile formula.
 
-    Mirrors scripts/generate_synthetic_data.py: an ATM term structure with
-    short-dated contango, a maturity-dependent negative skew, and a smile
-    term. That formula produces realistic SPY-like levels (roughly 19%
-    ATM at 7 days easing to 16% at one year) and is known to admit clean
-    SVI fits, so the demo surface looks like the real pipeline output
-    without any network dependency.
+    The expiries are dated from *today*, which is also the cache key, so a
+    server that keeps running does not show expiries in the past.
+
+    Mirrors scripts/generate_synthetic_data.py: an inverted ATM term
+    structure, a maturity-dependent negative skew, and a smile term.
+    That formula produces realistic SPY-like levels (roughly 19% ATM at 7
+    days easing to 16% at one year) and is known to admit clean SVI fits,
+    so the demo surface looks like the real pipeline output without any
+    network dependency.
     """
     spot = 585.0
     r = 0.0435
@@ -137,10 +140,9 @@ def _generate_placeholder() -> VolSurface:
 
     rng = np.random.default_rng(42)
     rows: list[dict] = []
-    now = pd.Timestamp.now().normalize()  # midnight today, consistent per expiry
 
     for T in T_values:
-        expiry_date = now + pd.Timedelta(days=round(float(T) * 365.25))
+        expiry_date = today + pd.Timedelta(days=round(float(T) * 365.25))
         # Quote strikes inside a maturity-appropriate band
         moneyness_range = min(0.05 + 0.25 * np.sqrt(T), 0.35)
         n_strikes = max(15, int(40 * np.sqrt(T)))
@@ -156,6 +158,8 @@ def _generate_placeholder() -> VolSurface:
 
             for otype in ["call", "put"]:
                 price = bs_price(spot, K, T, r, q, iv_noisy, otype)
+                if price < 0.01:  # under one cent, the bid would exceed the mid
+                    continue
                 spread = max(0.02, price * rng.uniform(0.02, 0.08))
                 bid = max(0.01, price - spread / 2)
                 ask = price + spread / 2
@@ -215,15 +219,16 @@ def main() -> None:
     )
 
     # Load data
+    today = pd.Timestamp.now().normalize()
     if data_source == "Live (yfinance)":
         try:
             surface = _load_live(symbol)
         except Exception as exc:
             st.error(f"Failed to load live data: {exc}")
             st.info("Falling back to placeholder data.")
-            surface = _generate_placeholder()
+            surface = _generate_placeholder(today)
     else:
-        surface = _generate_placeholder()
+        surface = _generate_placeholder(today)
 
     chain = surface.chain
     sp = surface.slice_params

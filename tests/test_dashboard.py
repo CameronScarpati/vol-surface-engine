@@ -7,6 +7,7 @@ the table or figure the panel would show.
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -16,7 +17,11 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from dashboard.components import delta_smile, local_vol, term_structure
+from dashboard.components import (
+    delta_smile,
+    local_vol,
+    term_structure,
+)
 from src import data_loader
 from tests import conftest
 from tests.conftest import DIV_YIELD, RISK_FREE, make_synthetic_chain
@@ -26,33 +31,56 @@ APP_PATH = Path(__file__).resolve().parent.parent / "dashboard" / "app.py"
 SPOT = 100.0
 
 
-def make_slices(days: list[int], levels: list[float], b: float) -> pd.DataFrame:
-    """Symmetric slices with the given maturities and variance levels."""
+def make_slices(days: list[int], levels: list[float], b: float, rho: float = 0.0) -> pd.DataFrame:
+    """Slices with the given maturities, variance levels and skew."""
     return pd.DataFrame(
         {
             "expiry": [str(i) for i in range(len(days))],
             "T": np.array(days) / 365.25,
             "a": levels,
             "b": b,
-            "rho": 0.0,
+            "rho": rho,
             "m": 0.0,
             "sigma": 0.1,
         }
     )
 
 
+@pytest.fixture
+def record(monkeypatch) -> Callable[..., MagicMock]:
+    """Return a function that puts a recorder in place of Streamlit in one module.
+
+    Selections take their first option, or *choice* when it is given.
+    """
+
+    def install(module, choice: str | None = None) -> MagicMock:
+        def select(label, options, **kwargs):
+            return choice or options[0]
+
+        def columns(spec):
+            return [recorder] * (spec if isinstance(spec, int) else len(spec))
+
+        recorder = MagicMock()
+        recorder.radio.side_effect = select
+        recorder.selectbox.side_effect = select
+        recorder.columns.side_effect = columns
+        monkeypatch.setattr(module, "st", recorder)
+        return recorder
+
+    return install
+
+
 # ---------------------------------------------------------------------------
 # Mispricing table
 # ---------------------------------------------------------------------------
-@pytest.fixture
-def mispricing_table(monkeypatch) -> pd.DataFrame:
-    """The table shown for one option above and one below a flat 20% fit."""
+def shown_mispricings(recorder: MagicMock, strikes: list[float], ivs: list[float]) -> pd.DataFrame:
+    """The table shown for a 90-day put and call, given a flat 20% fit."""
     T = 90 / 365.25
     chain = pd.DataFrame(
         {
-            "strike": [95.0, 105.0],
+            "strike": strikes,
             "option_type": ["put", "call"],
-            "iv": [0.23, 0.19],
+            "iv": ivs,
             "bid": [1.0, 1.0],
             "ask": [1.1, 1.1],
             "S": SPOT,
@@ -61,12 +89,16 @@ def mispricing_table(monkeypatch) -> pd.DataFrame:
             "T": T,
         }
     )
-    recorder = MagicMock()
-    monkeypatch.setattr(term_structure, "st", recorder)
     slices = make_slices([90], [0.04 * T], b=1e-9)
     term_structure.render_mispricing_table(chain, slices, SPOT, 0.0, 0.0)
-    shown = recorder.dataframe.call_args.args[0]
-    return shown.data.set_index("strike")
+    return recorder.dataframe.call_args.args[0].data
+
+
+@pytest.fixture
+def mispricing_table(record) -> pd.DataFrame:
+    """The table shown for one option above and one below the fit."""
+    shown = shown_mispricings(record(term_structure), [95.0, 105.0], [0.23, 0.19])
+    return shown.set_index("strike")
 
 
 def test_option_above_the_fit_is_labelled_rich(mispricing_table):
@@ -80,14 +112,20 @@ def test_mispricing_table_ranks_signed_residuals_by_size(mispricing_table):
     assert mispricing_table["residual"].tolist() == pytest.approx([0.03, -0.01], abs=1e-6)
 
 
+def test_call_and_put_at_the_money_have_opposite_deltas(record):
+    shown = shown_mispricings(record(term_structure), [SPOT, SPOT], [0.23, 0.19])
+
+    deltas = shown.set_index("option_type")["delta"].to_dict()
+    assert deltas == pytest.approx({"call": 0.5, "put": -0.5}, abs=0.03)
+
+
 # ---------------------------------------------------------------------------
 # Delta-space smile
 # ---------------------------------------------------------------------------
 @pytest.fixture
-def delta_markers(monkeypatch) -> dict[str, float]:
+def delta_markers(record) -> dict[str, float]:
     """Position on the call-delta axis of each labelled vertical line."""
-    recorder = MagicMock()
-    monkeypatch.setattr(delta_smile, "st", recorder)
+    recorder = record(delta_smile)
     slices = make_slices([90], [0.01], b=0.01)
     delta_smile.render_delta_smile(pd.DataFrame(), slices, SPOT, 0.0, 0.0)
     figure = recorder.plotly_chart.call_args.args[0]
@@ -132,16 +170,22 @@ def test_local_vol_is_the_flat_volatility_where_total_variance_grows_evenly():
 # ---------------------------------------------------------------------------
 # Placeholder data
 # ---------------------------------------------------------------------------
+TODAY = pd.Timestamp("2026-03-05")
+
+
 @pytest.fixture
-def placeholder_days(monkeypatch, freeze_clock) -> list[int]:
-    """Days from today to each placeholder expiry, without fitting the surface."""
+def placeholder_chain(monkeypatch) -> Callable[[pd.Timestamp], pd.DataFrame]:
+    """Return a function that gives the placeholder quotes of a date, unfitted."""
     from dashboard import app
 
-    today = pd.Timestamp("2026-03-05", tz="America/New_York")
-    freeze_clock(app, today + pd.Timedelta(hours=12))
     monkeypatch.setattr(app, "build_surface", lambda chain, *market: chain)
-    chain = inspect.unwrap(app._generate_placeholder)()
-    return [(expiry - today.tz_localize(None)).days for expiry in chain["expiry"].unique()]
+    return inspect.unwrap(app._generate_placeholder)
+
+
+@pytest.fixture
+def placeholder_days(placeholder_chain) -> list[int]:
+    """Days from today to each placeholder expiry."""
+    return [(expiry - TODAY).days for expiry in placeholder_chain(TODAY)["expiry"].unique()]
 
 
 def test_short_placeholder_expiries_are_dated_their_stated_days_ahead(placeholder_days):
@@ -152,9 +196,46 @@ def test_longer_placeholder_expiries_are_dated_their_stated_days_ahead(placehold
     assert placeholder_days[2:] == [30, 60, 90, 120, 180, 270, 365]
 
 
+def test_placeholder_expiries_move_with_the_date(placeholder_chain):
+    later = TODAY + pd.Timedelta(days=10)
+
+    first = placeholder_chain(TODAY)["expiry"].unique()
+    second = placeholder_chain(later)["expiry"].unique()
+
+    assert [(b - a).days for a, b in zip(first, second, strict=True)] == [10] * 9
+
+
+def test_placeholder_maturity_agrees_with_the_expiry_date(placeholder_chain):
+    chain = placeholder_chain(TODAY)
+
+    days = (chain["expiry"] - TODAY).dt.days
+    assert (chain["T"] * 365.25).to_numpy() == pytest.approx(days.to_numpy())
+
+
+def test_placeholder_mid_prices_lie_between_bid_and_ask(placeholder_chain):
+    chain = placeholder_chain(TODAY)
+
+    assert (chain["bid"] <= chain["mid_price"]).all()
+    assert (chain["mid_price"] <= chain["ask"]).all()
+
+
 # ---------------------------------------------------------------------------
-# A live chain that cannot be fitted
+# A live chain that cannot be loaded or fitted
 # ---------------------------------------------------------------------------
+def test_page_shows_the_demo_surface_when_the_download_fails(monkeypatch):
+    def fail(*args, **kwargs):
+        raise ConnectionError("no answer")
+
+    monkeypatch.setattr(data_loader, "load_options", fail)
+    app = AppTest.from_file(str(APP_PATH), default_timeout=60).run()
+
+    app.sidebar.radio[0].set_value("Live (yfinance)").run()
+
+    assert app.error[0].value == "Failed to load live data: no answer"
+    spot = next(metric for metric in app.metric if metric.label == "Spot")
+    assert spot.value == "$585.00"
+
+
 def test_live_chain_with_too_few_strikes_shows_the_named_error(monkeypatch):
     chain = make_synthetic_chain(dte_days=[30, 90], n_strikes=4)
     options = SimpleNamespace(
