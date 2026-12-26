@@ -61,6 +61,16 @@ def log_moneyness(strike: float | np.ndarray, F: float) -> float | np.ndarray:
     return np.log(strike / F)
 
 
+def quoted_k_range(chain: pd.DataFrame, T: float, F: float) -> tuple[float, float]:
+    """Lowest and highest log-moneyness among the quotes fitted at the expiry *T*.
+
+    Beyond them the fitted slice is an extrapolation.
+    """
+    fitted = np.isclose(chain["T"], T, atol=T_TOLERANCE) & chain["iv"].notna()
+    k = np.log(chain.loc[fitted, "strike"] / F)
+    return float(k.min()), float(k.max())
+
+
 def get_slice_row(
     slice_params: pd.DataFrame,
     T: float,

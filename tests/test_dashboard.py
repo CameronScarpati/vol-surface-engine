@@ -30,6 +30,7 @@ from dashboard.components import (
     surface_3d,
     term_structure,
 )
+from dashboard.components.helpers import quoted_k_range
 from src import data_loader
 from src.arbitrage import durrleman_condition
 from src.svi_fitter import SVIParams, svi_total_variance
@@ -62,6 +63,12 @@ def make_skewed_slices(days: list[int]) -> pd.DataFrame:
     slices = make_slices(days, list(0.03 * years), b=0.0, rho=-0.5)
     slices["b"] = 0.12 * years
     return slices
+
+
+def make_quotes(slices: pd.DataFrame, k_max: float = 0.8) -> pd.DataFrame:
+    """Two quotes per slice, at log-moneyness -*k_max* and *k_max*, without interest or dividends."""
+    strikes = [SPOT * np.exp(-k_max), SPOT * np.exp(k_max)]
+    return pd.concat(pd.DataFrame({"strike": strikes, "iv": 0.2, "T": T}) for T in slices["T"])
 
 
 def fitted_iv(slices: pd.DataFrame, i: int, k: np.ndarray | float) -> np.ndarray:
@@ -112,7 +119,7 @@ def test_expiry_lines_differ_in_color_and_neighbours_in_dash(record, module, n_l
             greeks: greeks.render_greeks,
             local_vol: local_vol.render_local_vol,
         }[module]
-        render(pd.DataFrame({"strike": [80.0, 120.0]}), slices, SPOT, 0.0, 0.0)
+        render(make_quotes(slices), slices, SPOT, 0.0, 0.0)
 
     lines = [trace.line for trace in recorder.plotly_chart.call_args.args[0].data]
 
@@ -262,7 +269,7 @@ def delta_markers(record) -> dict[str, float]:
     """Position on the call-delta axis of each labelled vertical line."""
     recorder = record(delta_smile)
     slices = make_slices([90], [0.01], b=0.01)
-    delta_smile.render_delta_smile(pd.DataFrame(), slices, SPOT, 0.0, 0.0)
+    delta_smile.render_delta_smile(make_quotes(slices), slices, SPOT, 0.0, 0.0)
     figure = recorder.plotly_chart.call_args.args[0]
     assert figure.layout.xaxis.title.text == "Call Delta"
     return {note.text: note.x for note in figure.layout.annotations}
@@ -298,8 +305,9 @@ def test_25_delta_strikes_have_a_delta_of_a_quarter():
 def test_skew_table_agrees_with_the_plotted_smile(record):
     days = [7, 30, 90, 365]
     recorder = record(delta_smile)
+    slices = make_skewed_slices(days)
 
-    delta_smile.render_delta_smile(pd.DataFrame(), make_skewed_slices(days), SPOT, 0.0, 0.0)
+    delta_smile.render_delta_smile(make_quotes(slices, k_max=0.4), slices, SPOT, 0.0, 0.0)
 
     table = recorder.dataframe.call_args.args[0]
     assert list(table) == ["DTE", "ATM IV", "25Δ RR", "25Δ BF", "25Δ Put IV", "25Δ Call IV"]
@@ -321,10 +329,9 @@ def test_expiry_that_never_reaches_25_delta_shows_dashes(record):
     # At a total variance of 2.5 the call delta is 0.79 at the forward and still
     # 0.56 at k = 1.
     recorder = record(delta_smile)
+    slices = make_slices([365], [2.5], b=1e-9)
 
-    delta_smile.render_delta_smile(
-        pd.DataFrame(), make_slices([365], [2.5], b=1e-9), SPOT, 0.0, 0.0
-    )
+    delta_smile.render_delta_smile(make_quotes(slices), slices, SPOT, 0.0, 0.0)
 
     row = recorder.dataframe.call_args.args[0].iloc[0]
     assert row.filter(like="25Δ").tolist() == ["-"] * 4
@@ -366,6 +373,103 @@ def test_unsmoothed_local_variance_is_the_variance_growth_over_g(monkeypatch):
         params = SVIParams(**row[["a", "b", "rho", "m", "sigma"]].astype(float))
         expected = fitted_iv(slices, i, k) / np.sqrt(durrleman_condition(k, params))
         assert shown[i] == pytest.approx(expected, rel=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# Strikes beyond the quotes
+# ---------------------------------------------------------------------------
+def make_steep_wing_slices() -> pd.DataFrame:
+    """Slices whose call wing turns up beyond k = 0.15, so steeply that delta rises again."""
+    slices = make_skewed_slices([30, 90, 180])
+    return slices.assign(a=slices["a"] - 0.002, b=2.0, rho=0.99, m=0.25, sigma=0.02)
+
+
+def test_a_quote_without_an_implied_volatility_does_not_widen_the_quoted_range():
+    chain = pd.DataFrame({"T": 0.5, "strike": [90.0, 110.0, 150.0], "iv": [0.2, 0.2, np.nan]})
+
+    assert quoted_k_range(chain, 0.5, 100.0) == pytest.approx((np.log(0.9), np.log(1.1)))
+
+
+def test_delta_smile_is_drawn_over_the_quoted_strikes(record):
+    recorder = record(delta_smile)
+    slices = make_steep_wing_slices()
+
+    delta_smile.render_delta_smile(make_quotes(slices, k_max=0.15), slices, SPOT, 0.0, 0.0)
+
+    for line in recorder.plotly_chart.call_args.args[0].data:
+        assert (np.diff(line.x) < 0.0).all()
+
+
+def test_greeks_are_drawn_over_the_quoted_strikes(record):
+    recorder = record(greeks)
+    slices = make_steep_wing_slices()
+    chain = make_quotes(slices, k_max=0.15)
+    chain.loc[chain["T"] == slices["T"].iloc[2], "strike"] = [SPOT * 0.7, SPOT * 1.4]
+
+    greeks.render_greeks(chain, slices, SPOT, 0.0, 0.0)
+
+    surface, lines = (call.args[0].data for call in recorder.plotly_chart.call_args_list)
+    assert np.array_equal(surface[0].x, [line.x for line in lines])
+    for line, (_, quotes) in zip(lines, chain.groupby("T"), strict=True):
+        assert line.x == pytest.approx(np.linspace(*quotes["strike"].agg(["min", "max"]), 80))
+        assert np.isfinite(line.y).all()
+    for line in lines[:2]:
+        assert (np.diff(line.y) < 0.0).all()
+
+
+def test_local_vol_is_blank_beyond_the_quotes_it_is_computed_from(record):
+    slices = make_skewed_slices([30, 90, 180, 365])
+    chain = make_quotes(slices)
+    chain.loc[chain["T"] == slices["T"].iloc[0], "strike"] = [
+        SPOT * np.exp(-0.1),
+        SPOT * np.exp(0.1),
+    ]
+    recorder = record(local_vol)
+
+    local_vol.render_local_vol(chain, slices, SPOT, 0.0, 0.0)
+
+    surface = recorder.plotly_chart.call_args_list[0].args[0].data[0]
+    widest = [
+        np.abs(np.log(x[np.isfinite(z)] / SPOT)).max()
+        for x, z in zip(surface.x, surface.z, strict=True)
+    ]
+    # The 90-day row reads the 30-day slice for its slope in maturity.
+    assert max(widest[:2]) <= 0.1
+    assert widest[2:] == pytest.approx([0.2, 0.2])
+
+
+def test_blanking_beyond_the_quotes_leaves_the_other_cells_as_they_are():
+    slices = make_skewed_slices([30, 90, 180, 365])
+    k = np.linspace(-0.2, 0.2, 80)
+    args = (k, slices["T"].to_numpy(), slices, SPOT, 0.0, 0.0)
+    everywhere = local_vol._compute_local_vol(*args)[2]
+
+    quoted_k = np.array([[-0.2, 0.2], [-0.2, 0.2], [-0.1, 0.1], [-0.2, 0.2]])
+
+    shown = local_vol._compute_local_vol(*args, quoted_k)[2]
+
+    # The 90- and the 365-day row read the 180-day slice for their slope in maturity.
+    drawn = np.isfinite(shown)
+    assert drawn.sum(axis=1).tolist() == [80, 40, 40, 40]
+    assert shown[drawn] == pytest.approx(everywhere[drawn], rel=1e-12)
+
+
+def test_local_vol_line_has_a_gap_where_the_surface_has_one(record, monkeypatch):
+    compute = local_vol._compute_local_vol
+
+    def with_gap(*args):
+        strikes, maturities, values = compute(*args)
+        values[:, 40:45] = np.nan
+        return strikes, maturities, values
+
+    monkeypatch.setattr(local_vol, "_compute_local_vol", with_gap)
+    slices = make_skewed_slices([30, 90, 180])
+    recorder = record(local_vol)
+
+    local_vol.render_local_vol(make_quotes(slices), slices, SPOT, 0.0, 0.0)
+
+    for line in recorder.plotly_chart.call_args.args[0].data:
+        assert np.flatnonzero(np.isnan(line.y)).tolist() == [40, 41, 42, 43, 44]
 
 
 # ---------------------------------------------------------------------------

@@ -317,9 +317,11 @@ def main() -> None:
                 "**Delta-space smile.** IV plotted against Black-Scholes "
                 "delta, a standard delta-space quoting convention. "
                 "Normalises across expiries so skew and convexity are directly "
-                "comparable. The 25Δ risk-reversal and butterfly are read at the "
-                "strikes where the fitted slice reaches 25Δ. A dash marks an "
-                "expiry whose fitted slice does not reach it."
+                "comparable. The 25Δ risk-reversal and butterfly are read where "
+                "the fitted slice first reaches 25Δ, the put below the forward "
+                "and the call above it, also where the quotes end sooner. A dash "
+                "marks an expiry whose fitted slice does not reach it there "
+                "within a log-moneyness of 1."
             )
             render_delta_smile(chain, sp, surface.spot, surface.risk_free, surface.div_yield)
         with right2:
@@ -342,9 +344,9 @@ def main() -> None:
     with tab_greeks:
         st.caption(
             "**Greeks surface.** Black-Scholes sensitivities (Δ, Γ, ν, Θ, call "
-            "convention) computed from the fitted SVI total variance on a strike "
-            "grid at each fitted expiry slice. These are the quantities that drive "
-            "hedging and risk management once a surface has been fit."
+            "convention) computed from the fitted SVI total variance at 80 strikes "
+            "across the quoted range of each fitted expiry slice. These are the "
+            "quantities that drive hedging and risk management once a surface has been fit."
         )
         render_greeks(chain, sp, surface.spot, surface.risk_free, surface.div_yield)
 
@@ -354,8 +356,9 @@ def main() -> None:
             "**Local volatility (Dupire).** σ_loc(K, T) computed from the fitted "
             "implied volatility surface via Dupire's formula. A cell is blank where "
             "total variance falls with maturity, where the Durrleman g(k) is at most 0.01, "
-            "where the value lies outside 0.02 to 0.80, or where at least three "
-            "quarters of the cells around it are blank. The result is "
+            "where the value lies outside 0.02 to 0.80, where these rules blank at least "
+            "three quarters of the cells around it, or where its log-moneyness lies beyond "
+            "the quotes of its expiry or of the one before or after it. The result is "
             "Gaussian-smoothed, so this is a display estimate of the "
             "instantaneous volatility the fitted surface implies."
         )

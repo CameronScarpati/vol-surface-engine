@@ -15,7 +15,12 @@ import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm
 
-from dashboard.components.helpers import BLUES_SCALE, expiry_line_colors, expiry_line_dash
+from dashboard.components.helpers import (
+    BLUES_SCALE,
+    expiry_line_colors,
+    expiry_line_dash,
+    quoted_k_range,
+)
 from src.svi_fitter import svi_total_variance
 
 
@@ -78,23 +83,22 @@ def render_greeks(
     sorted_sp = slice_params.sort_values("T")
     T_vals = sorted_sp["T"].values
 
-    # Build strike grid
-    strike_min = chain["strike"].min()
-    strike_max = chain["strike"].max()
+    # Compute Greeks on a strike grid of its own for each expiry, over its quotes
     n_strikes = 80
-    strikes = np.linspace(strike_min, strike_max, n_strikes)
-
-    # Compute Greeks on the grid
-    greek_grid = np.full((len(T_vals), n_strikes), np.nan)
+    strike_grid = np.empty((len(T_vals), n_strikes))
+    greek_grid = np.empty((len(T_vals), n_strikes))
 
     for i, (_, row) in enumerate(sorted_sp.iterrows()):
         T = row["T"]
         F = spot * np.exp((risk_free - div_yield) * T)
+        k_lo, k_hi = quoted_k_range(chain, T, F)
+        strikes = np.linspace(F * np.exp(k_lo), F * np.exp(k_hi), n_strikes)
         k = np.log(strikes / F)
         w = svi_total_variance(k, row["a"], row["b"], row["rho"], row["m"], row["sigma"])
         iv = np.sqrt(np.maximum(w, 1e-10) / T)
 
         greeks = _bs_greeks(spot, strikes, T, risk_free, div_yield, iv)
+        strike_grid[i, :] = strikes
         greek_grid[i, :] = greeks[greek_key]
 
     # Colorscale and formatting
@@ -120,7 +124,7 @@ def render_greeks(
     fig = go.Figure(
         data=[
             go.Surface(
-                x=np.tile(strikes, (len(T_vals), 1)),
+                x=strike_grid,
                 y=np.tile(T_vals[:, None] * 365.25, (1, n_strikes)),
                 z=greek_grid,
                 colorscale=colorscale_map[greek_key],
@@ -156,7 +160,7 @@ def render_greeks(
         dte = round(row["T"] * 365.25)
         fig2.add_trace(
             go.Scatter(
-                x=strikes,
+                x=strike_grid[i, :],
                 y=greek_grid[i, :],
                 mode="lines",
                 name=f"{dte}d",

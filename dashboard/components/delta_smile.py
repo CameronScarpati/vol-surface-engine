@@ -15,7 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm
 
-from dashboard.components.helpers import expiry_line_colors, expiry_line_dash
+from dashboard.components.helpers import expiry_line_colors, expiry_line_dash, quoted_k_range
 from src.svi_fitter import svi_total_variance
 
 
@@ -37,7 +37,8 @@ def _delta_pillars(row: pd.Series, spot: float, r: float, q: float) -> tuple[flo
     """Log-moneyness of the 25-delta put and call on a fitted slice.
 
     The first crossing on each side of the forward is taken, since the delta can
-    turn back in an extrapolated wing. NaN when a side never reaches 25 delta.
+    turn back in an extrapolated wing. NaN when the forward is already past 25 delta
+    or a side does not reach it by |k| = 1.
     """
     T = row["T"]
     k = np.linspace(0.0, 1.0, 2001)
@@ -84,8 +85,9 @@ def render_delta_smile(
         dte = round(T * 365.25)
         F = spot * np.exp((risk_free - div_yield) * T)
 
-        # Fine strike grid
-        k_fine = np.linspace(-0.4, 0.4, 200)
+        # Fine strike grid over the quoted strikes, since a steep extrapolated
+        # wing can turn delta back
+        k_fine = np.linspace(*quoted_k_range(chain, T, F), 200)
         strikes = F * np.exp(k_fine)
 
         w = svi_total_variance(k_fine, row["a"], row["b"], row["rho"], row["m"], row["sigma"])

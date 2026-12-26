@@ -25,7 +25,12 @@ import plotly.graph_objects as go
 import streamlit as st
 from scipy.ndimage import gaussian_filter
 
-from dashboard.components.helpers import BLUES_SCALE, expiry_line_colors, expiry_line_dash
+from dashboard.components.helpers import (
+    BLUES_SCALE,
+    expiry_line_colors,
+    expiry_line_dash,
+    quoted_k_range,
+)
 from src.svi_fitter import (
     svi_first_derivative,
     svi_second_derivative,
@@ -62,10 +67,13 @@ def _compute_local_vol(
     spot: float,
     risk_free: float,
     div_yield: float,
+    quoted_k: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Compute local volatility surface via Dupire's formula.
 
-    Uses finite differences in T and analytical SVI derivatives in k.
+    Uses finite differences in T and analytical SVI derivatives in k. *quoted_k*
+    holds the lowest and highest quoted log-moneyness of each expiry; a cell
+    beyond the quotes of a slice it is computed from is left blank.
 
     Returns
     -------
@@ -159,6 +167,15 @@ def _compute_local_vol(
             np.nan,
         )
 
+    # The wings beyond the quotes are extrapolated, and dw/dT also reads the
+    # slices before and after. Blanked after the smoothing: before it, the
+    # lines would bend where the row of a neighbouring expiry ends.
+    if quoted_k is not None:
+        for i in range(n_T):
+            used = quoted_k[max(i - 1, 0) : i + 2]
+            beyond = (k_grid < used[:, 0].max()) | (k_grid > used[:, 1].min())
+            local_vol[i, beyond] = np.nan
+
     # Convert k_grid to strikes for each T.
     F_vals = spot * np.exp((risk_free - div_yield) * T_vals)
     strike_grid = np.outer(F_vals, np.exp(k_grid))
@@ -196,6 +213,10 @@ def render_local_vol(
     # Wider grid for better wing coverage; more points for smoother surface
     k_grid = np.linspace(-0.20, 0.20, 80)
 
+    quoted_k = np.array(
+        [quoted_k_range(chain, T, spot * np.exp((risk_free - div_yield) * T)) for T in T_vals]
+    )
+
     strike_grid, T_grid, local_vol = _compute_local_vol(
         k_grid,
         T_vals,
@@ -203,6 +224,7 @@ def render_local_vol(
         spot,
         risk_free,
         div_yield,
+        quoted_k,
     )
 
     valid_vals = local_vol[np.isfinite(local_vol)]
@@ -254,12 +276,11 @@ def render_local_vol(
         line_colors = expiry_line_colors(len(indices))
         for color_i, i in enumerate(indices):
             dte = round(T_vals[i] * 365.25)
-            valid = np.isfinite(local_vol[i, :])
-            if valid.any():
+            if np.isfinite(local_vol[i, :]).any():
                 fig2.add_trace(
                     go.Scatter(
-                        x=strike_grid[i, valid],
-                        y=local_vol[i, valid],
+                        x=strike_grid[i, :],
+                        y=local_vol[i, :],
                         mode="lines",
                         name=f"{dte}d",
                         line=dict(
