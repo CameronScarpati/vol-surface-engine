@@ -60,7 +60,8 @@ def main() -> None:
     print(f"  {args.symbol} Options Data Summary")
     print(f"{'=' * 60}")
     print(f"  Spot price:     ${opts.spot:.2f}")
-    print(f"  Risk-free rate: {opts.risk_free:.4f} ({opts.risk_free:.2%})")
+    source = "built-in default, no rate from FRED" if opts.rate_is_default else "FRED"
+    print(f"  Risk-free rate: {opts.risk_free:.4f} ({opts.risk_free:.2%}, {source})")
     print(f"  Dividend yield: {opts.div_yield:.4f} ({opts.div_yield:.2%})")
     print(f"  Chain rows:     {len(opts.chains):,}")
     print(f"  Expiries:       {opts.chains['expiry'].nunique()}")
