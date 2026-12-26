@@ -11,7 +11,9 @@ programmatic access to the fitted volatility surface.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from itertools import combinations
 
 import numpy as np
@@ -107,72 +109,94 @@ class VolSurface:
         return []
 
 
-# Outlier filter: a quote is compared with a quadratic through a window of
-# consecutive strikes, and dropped when it stands off by more than
-# _OUTLIER_MULTIPLE times the typical deviation of the other quotes.
-_OUTLIER_WINDOW = 7
+# Outlier filter: a quote is compared with a quadratic through the quotes around it,
+# and dropped when it stands off by more than _OUTLIER_MULTIPLE times the typical
+# deviation of the other quotes.
+_WINDOW_QUOTES = 7
+_WINDOW_STRIKES = 5  # a quadratic passes through any three strikes, and two quotes may be bad
 _OUTLIER_MULTIPLE = 5.0
-_OUTLIER_MIN_SCALE = 0.005  # half a volatility point, so exact quotes are not over-filtered
+_OUTLIER_MIN_SCALE = 0.004  # 0.4 volatility points, so exact quotes are not over-filtered
 _MIN_STRIKES = 5  # the fewest strikes an SVI slice can be fitted to
 _TRIM_MIN_QUOTES = 10  # from this many quotes on, two bad ones per window are allowed for
-_TRIM_SUBSETS = np.array(list(combinations(range(_OUTLIER_WINDOW), _OUTLIER_WINDOW - 2)))
+
+
+def _windows(k: np.ndarray, iv: np.ndarray) -> Iterator[tuple[int, np.ndarray, np.ndarray]]:
+    """The quotes around each quote: its row, their quadratic basis and their volatilities.
+
+    *k* must be sorted. A window takes the nearest strikes, from both sides in turn,
+    until it holds ``_WINDOW_QUOTES`` quotes and ``_WINDOW_STRIKES`` strikes. A call
+    and a put, or two contract roots, at one strike support each other in it, but
+    cannot fill it. The basis is centred on the quote.
+    """
+    strikes, first, inverse = np.unique(k, return_index=True, return_inverse=True)
+    edges = np.append(first, len(k))
+    last = len(strikes) - 1
+    for quote, strike in enumerate(inverse):
+        low = high = int(strike)
+        while (low > 0 or high < last) and (
+            edges[high + 1] - edges[low] < _WINDOW_QUOTES or high - low + 1 < _WINDOW_STRIKES
+        ):
+            if low > 0 and (high == last or strike - low <= high - strike):
+                low -= 1
+            else:
+                high += 1
+        window = slice(edges[low], edges[high + 1])
+        x = k[window] - k[quote]
+        yield quote - int(edges[low]), np.vander(x / (np.abs(x).max() or 1.0), 3), iv[window]
 
 
 def _local_deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
-    """Absolute deviation of each quote from a quadratic through its neighbours.
+    """Absolute deviation of each quote from a quadratic through its window.
 
-    *k* must be sorted. The window has up to ``_OUTLIER_WINDOW`` consecutive
-    quotes, centred on the quote except near the ends of the smile. Each
-    residual is divided by sqrt(1 - leverage), so a single bad quote has the
+    Each residual is divided by sqrt(1 - leverage), so a single bad quote has the
     largest deviation in its window, ahead of the correct quotes it pulls on.
     """
-    n = len(k)
-    size = min(_OUTLIER_WINDOW, n)
-    deviations = np.zeros(n)
-    for i in range(n):
-        start = min(max(i - size // 2, 0), n - size)
-        window = slice(start, start + size)
-        x = k[window] - k[i]
-        x = x / (np.abs(x).max() or 1.0)
-        q, _ = np.linalg.qr(np.vander(x, 3))
-        residual = iv[i] - q[i - start] @ (q.T @ iv[window])
-        freedom = 1.0 - q[i - start] @ q[i - start]
+    deviations = np.zeros(len(k))
+    for i, (row, basis, y) in enumerate(_windows(k, iv)):
+        q, _ = np.linalg.qr(basis)
+        freedom = 1.0 - q[row] @ q[row]
         if freedom > 1e-6:
-            deviations[i] = abs(residual) / np.sqrt(freedom)
+            deviations[i] = abs(y[row] - q[row] @ (q.T @ y)) / np.sqrt(freedom)
     return deviations
 
 
-def _trimmed_deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
-    """Deviation of each quote from a quadratic through the best five of its window.
+def _typical_deviation(k: np.ndarray, iv: np.ndarray) -> float:
+    """Median local deviation, at least ``_OUTLIER_MIN_SCALE``."""
+    return max(float(np.median(_local_deviations(k, iv))), _OUTLIER_MIN_SCALE)
 
-    The five of the seven quotes that lie closest to a common quadratic are
-    used, so two bad quotes side by side do not pull the curve to themselves.
+
+@cache
+def _all_but_two(n: int) -> np.ndarray:
+    """Every choice of n - 2 of n rows, one per line."""
+    return np.array(list(combinations(range(n), n - 2)))
+
+
+def _trimmed_deviations(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
+    """Absolute deviation of each quote from a quadratic through its window without two quotes.
+
+    The two are chosen to leave the curve closest to the whole window. A distance
+    counts only up to the smallest one that can make a quote an outlier, so two bad
+    quotes side by side do not pull the curve to themselves.
     """
-    n = len(k)
-    deviations = np.zeros(n)
-    for i in range(n):
-        start = min(max(i - _OUTLIER_WINDOW // 2, 0), n - _OUTLIER_WINDOW)
-        window = slice(start, start + _OUTLIER_WINDOW)
-        x = k[window] - k[i]
-        basis = np.vander(x / (np.abs(x).max() or 1.0), 3)
-        q, r = np.linalg.qr(basis[_TRIM_SUBSETS])
-        y = iv[window][_TRIM_SUBSETS]
-        proj = np.einsum("sij,si->sj", q, y)
-        cost = np.sum((y - np.einsum("sij,sj->si", q, proj)) ** 2, axis=1)
-        cost[np.abs(r[:, 2, 2]) < 1e-6] = np.inf
-        best = int(np.argmin(cost))
-        deviations[i] = abs(iv[i] - np.linalg.solve(r[best].T, basis[i - start]) @ proj[best])
+    limit = _OUTLIER_MULTIPLE * _OUTLIER_MIN_SCALE
+    deviations = np.zeros(len(k))
+    for i, (row, basis, y) in enumerate(_windows(k, iv)):
+        choices = _all_but_two(len(y))
+        q, r = np.linalg.qr(basis[choices])
+        fits = np.linalg.solve(r, np.einsum("sij,si->sj", q, y[choices])[..., None])[..., 0]
+        distances = np.abs(y - fits @ basis.T)
+        best = int(np.argmin(np.sum(np.minimum(distances, limit) ** 2, axis=1)))
+        deviations[i] = distances[best, row]
     return deviations
 
 
 def _smile_outliers(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     """Positions of the quotes of one expiry that stand off the smile around them.
 
-    The quote with the largest local deviation is removed while that deviation
-    is more than ``_OUTLIER_MULTIPLE`` times the median deviation of the quotes
-    that would remain (at least ``_OUTLIER_MIN_SCALE``). The comparison is
-    local, so the level of a steep wing does not count against its quotes. At
-    least ``_MIN_STRIKES`` distinct strikes are always kept.
+    The quote with the largest deviation is removed while that deviation is more
+    than ``_OUTLIER_MULTIPLE`` times the typical deviation of the quotes that would
+    remain. The comparison is local, so the level of a steep wing does not count
+    against its quotes. At least ``_MIN_STRIKES`` distinct strikes are always kept.
 
     From ``_TRIM_MIN_QUOTES`` quotes on, the deviations allow for two bad quotes
     side by side. Three bad neighbours can still be missed.
@@ -180,17 +204,14 @@ def _smile_outliers(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     order = np.argsort(k, kind="stable")
     kept = order
     outliers: list[int] = []
-    while len(kept) > _MIN_STRIKES:
+    while len(np.unique(k[kept])) >= _MIN_STRIKES:
         measure = _trimmed_deviations if len(kept) >= _TRIM_MIN_QUOTES else _local_deviations
         deviations = measure(k[kept], iv[kept])
         worst = int(np.argmax(deviations))
         rest = np.delete(kept, worst)
         if len(np.unique(k[rest])) < _MIN_STRIKES:
             break
-        if len(rest) < _TRIM_MIN_QUOTES:
-            measure = _local_deviations
-        scale = max(float(np.median(measure(k[rest], iv[rest]))), _OUTLIER_MIN_SCALE)
-        if deviations[worst] <= _OUTLIER_MULTIPLE * scale:
+        if deviations[worst] <= _OUTLIER_MULTIPLE * _typical_deviation(k[rest], iv[rest]):
             break
         outliers.append(int(kept[worst]))
         kept = rest
@@ -198,10 +219,9 @@ def _smile_outliers(k: np.ndarray, iv: np.ndarray) -> np.ndarray:
     # The trimmed curve also sets some correct quotes aside. One comes back when it
     # lies near the curve through all the quotes that are left around it.
     for quote in outliers[::-1]:
-        scale = max(float(np.median(_local_deviations(k[kept], iv[kept]))), _OUTLIER_MIN_SCALE)
         trial = order[np.isin(order, [*kept, quote])]
         deviation = _local_deviations(k[trial], iv[trial])[trial == quote].item()
-        if deviation <= _OUTLIER_MULTIPLE * scale:
+        if deviation <= _OUTLIER_MULTIPLE * _typical_deviation(k[kept], iv[kept]):
             outliers.remove(quote)
             kept = trial
     return np.array(outliers, dtype=int)

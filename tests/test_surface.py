@@ -9,6 +9,7 @@ import pytest
 from src.arbitrage import ArbitrageDiagnostics
 from src.iv_engine import bs_price
 from src.surface import NoFittedSliceError, VolSurface, _smile_outliers, build_surface
+from src.svi_fitter import svi_total_variance
 from tests.conftest import DIV_YIELD, RISK_FREE, SPOT, make_synthetic_chain
 
 MATURITY = 30 / 365.25
@@ -134,12 +135,9 @@ def test_flat_smile_is_fitted_with_every_quote():
         assert surface.iv(strike, MATURITY) == pytest.approx(0.20, abs=0.005)
 
 
-# At the end of the smile only one side constrains the curve, so the smallest
-# error the filter can tell from curvature is about twice that inside it.
 @pytest.mark.parametrize(
     ("bad_strike", "error"),
-    [(400.0, e) for e in (-0.10, 0.10, 0.40)]
-    + [(K, e) for K in (440.0, 560.0) for e in (-0.05, 0.05, 0.40)]
+    [(K, e) for K in (400.0, 440.0, 560.0) for e in (-0.05, 0.05, 0.40)]
     + [(610.0, e) for e in (0.05, 0.40)],
 )
 def test_one_bad_quote_on_a_steep_smile_is_dropped(bad_strike, error):
@@ -164,11 +162,13 @@ def test_one_bad_quote_among_seven_is_dropped(bad_strike):
     assert dropped.tolist() == [bad_strike]
 
 
-def test_two_bad_neighbours_on_a_steep_smile_are_dropped():
-    k = np.log(np.arange(500, 621, 5) / SPOT)
+@pytest.mark.parametrize("per_strike", [1, 2])
+def test_two_bad_neighbours_on_a_steep_smile_are_dropped(per_strike):
+    """With two quotes per strike, every other pair stands at one strike."""
+    k = np.repeat(np.log(np.arange(500, 621, 5) / SPOT), per_strike)
     smile = np.array([steep_wing_iv(x) for x in k])
     pairs = [[i, i + 1] for i in range(len(k) - 1)]
-    assert len(pairs) == 24
+    assert len(pairs) == 25 * per_strike - 1
 
     dropped = []
     for pair in pairs:
@@ -177,6 +177,89 @@ def test_two_bad_neighbours_on_a_steep_smile_are_dropped():
         dropped.append(sorted(_smile_outliers(k, iv).tolist()))
 
     assert dropped == pairs
+
+
+@pytest.mark.parametrize("per_strike", [1, 2, 4])
+def test_quotes_at_one_strike_are_judged_against_the_other_strikes(per_strike):
+    k = np.repeat(np.log(np.arange(540, 581) / SPOT), per_strike)
+    iv = np.array([steep_wing_iv(x) for x in k])
+    assert _smile_outliers(k, iv).tolist() == []
+
+    for bad in (0, len(k) // 2, len(k) - 1):
+        quotes = iv.copy()
+        quotes[bad] += 0.05
+        assert _smile_outliers(k, quotes).tolist() == [bad]
+
+
+def curved_iv(k: np.ndarray) -> np.ndarray:
+    """An SVI smile that turns sharply at the money."""
+    return np.sqrt(svi_total_variance(k, 0.0008, 0.045, -0.7, 0.02, 0.05) / MATURITY)
+
+
+@pytest.mark.parametrize("error", [-0.05, 0.10, 0.20])
+def test_one_bad_quote_of_two_at_ten_uneven_strikes_is_dropped(error):
+    """The correct quote at the same strike stays, and so do the quotes next to it."""
+    k = np.repeat(np.log(np.array([510, 520, 565, 585, 610, 630, 640, 645, 650, 675]) / 600), 2)
+
+    dropped = [_smile_outliers(k, curved_iv(k) + error * row).tolist() for row in np.eye(len(k))]
+
+    assert dropped == [[bad] for bad in range(len(k))]
+
+
+@pytest.mark.parametrize("n_strikes", [15, 20])
+def test_a_bad_first_or_last_quote_is_dropped(n_strikes):
+    """The strike at the money has a call and a put, the others have one quote."""
+    strikes = np.linspace(-0.30, 0.12, n_strikes)
+    k = np.sort(np.append(strikes, strikes[np.abs(strikes).argmin()]))
+    dropped = []
+    for seed in range(20):
+        iv = curved_iv(k) + np.random.default_rng(seed).normal(0.0, 0.002, len(k))
+        dropped += [_smile_outliers(k, iv + 0.10 * row).tolist() for row in np.eye(len(k))[[0, -1]]]
+
+    assert dropped == [[0], [len(k) - 1]] * 20
+
+
+def test_a_correct_quote_set_aside_beside_two_bad_ones_comes_back():
+    """The curves around 590 and 600 miss the 650 quote until those two are gone."""
+    strikes = [450, 460, 470, 480, 510, 520, 540, 560, 580, 590, 600, 620, 650, 690]
+    k = np.log(np.array(strikes) / 600)
+    iv = curved_iv(k) + 0.10 * np.isin(strikes, [590, 600])
+
+    dropped = [strikes[quote] for quote in _smile_outliers(k, iv)]
+
+    assert sorted(dropped) == [590, 600]
+
+
+@pytest.mark.parametrize("per_strike", [1, 2])
+def test_correct_quotes_at_uneven_strikes_are_kept(per_strike):
+    """Some strikes lie five times as far apart as others, the last one included."""
+    dropped = []
+    for seed in range(100):
+        rng = np.random.default_rng(seed)
+        steps = np.cumsum(rng.choice([1, 1, 1, 2, 2, 5], int(rng.integers(12, 26))))
+        k = np.repeat(-0.30 + 0.42 * steps / steps[-1], per_strike)
+        dropped += [(seed, quote) for quote in _smile_outliers(k, curved_iv(k)).tolist()]
+
+    assert dropped == []
+
+
+def test_two_contract_roots_on_one_expiry_are_fitted():
+    """SPX and SPXW on one date: two quotes per strike, four of them near the money."""
+    calls_and_puts = [
+        make_chain(range(530, 591), flat_iv).assign(
+            option_type=option_type,
+            mid_price=lambda c, side=option_type: [
+                bs_price(SPOT, K, MATURITY, 0.0, 0.0, 0.20, side) for K in c["strike"]
+            ],
+        )
+        for option_type in ("call", "put")
+    ]
+
+    surface = build_surface(pd.concat(calls_and_puts * 2), SPOT, 0.0, 0.0)
+
+    assert surface.chain["iv"].notna().all()
+    assert len(surface.chain) == 2 * (61 + 5)  # five strikes keep the call and the put
+    assert surface.iv(SPOT, MATURITY) == pytest.approx(0.20, abs=1e-4)
 
 
 def test_noisy_quotes_without_a_bad_one_are_kept():
