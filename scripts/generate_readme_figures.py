@@ -11,8 +11,14 @@ Usage:
     python scripts/generate_readme_figures.py
 """
 
+import os
 import sys
 from pathlib import Path
+
+# The matrices here are small, so extra OpenBLAS threads only compete for the
+# processor. numpy reads the limit when it is first imported; a value the user
+# has set is kept.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import matplotlib
 
