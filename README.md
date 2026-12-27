@@ -25,7 +25,7 @@ flowchart LR
 
 ## Results
 
-The figures below come from running the full pipeline on the bundled synthetic options chain (`data/spy_options.parquet`), so anyone can redraw them with one command; its install step needs a network connection, the script does not:
+The figures below come from running the full pipeline on the bundled synthetic options chain (`data/spy_options.parquet`), so anyone can redraw them with one command, run in the clone and virtual environment of the [Quick Start](#quick-start); its install step needs a network connection, the script does not:
 
 ```bash
 pip install -e ".[dev]" && python scripts/generate_readme_figures.py
@@ -128,7 +128,7 @@ Black-Scholes Greeks ($\Delta$, $\Gamma$, $\nu$, $\Theta$, call convention) are 
 git clone https://github.com/CameronScarpati/vol-surface-engine.git
 cd vol-surface-engine
 
-python -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # Launch dashboard (synthetic mode works offline, live mode fetches delayed yfinance quotes)
