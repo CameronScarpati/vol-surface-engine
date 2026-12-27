@@ -5,9 +5,10 @@ The other test modules build their own chains. This one reads the committed
 file, runs the full pipeline on it and checks the README's figures: the
 number of fitted slices, the mean R^2, the slices with negative total
 variance with their minima, the slices with a parameter on its bound, the
-slices the butterfly check flags, the quotes at the price floor, the distance
-of the fits from the generator's formula and from the quotes, the at-the-money
-levels, and the calls of Brent's method.
+slices the butterfly check flags, the slices with a wing above Lee's bound and
+the slopes given for them, the quotes at the price floor, the distance of the
+fits from the generator's formula and from the quotes, the at-the-money levels,
+and the calls of Brent's method.
 
 Each tolerance is half a unit in the last digit the README prints, so a test
 fails when the fitted value would no longer round to the printed one.
@@ -15,13 +16,16 @@ fails when the fitted value would no longer round to the printed one.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from src import iv_engine
+from src.arbitrage import wing_slopes
 from src.surface import VolSurface
-from src.svi_fitter import PARAM_BOUNDS, svi_min_total_variance
+from src.svi_fitter import PARAM_BOUNDS, SVIParams, svi_min_total_variance, svi_total_variance
 from tests.conftest import synthetic_iv
 
 pytestmark = pytest.mark.slow
@@ -81,13 +85,62 @@ def test_slices_with_a_parameter_on_its_bound(surface: VolSurface):
     assert sorted(days[on_bound]) == [7, 60, 90, 180, 365]
 
 
-def test_slices_with_butterfly_violations(surface: VolSurface):
+def by_days(surface: VolSurface, results: dict[str, Any]) -> dict[int, Any]:
+    """Key the results of a check by days to expiry instead of by expiry."""
     days = {
         str(row["expiry"]): round(row["T"] * 365.25) for _, row in surface.slice_params.iterrows()
     }
-    passes = surface.diagnostics.butterfly_free
+    return {days[expiry]: result for expiry, result in results.items()}
 
-    assert sorted(days[expiry] for expiry in passes if not passes[expiry]) == [7, 30, 60]
+
+def days_failing(surface: VolSurface, passes: dict[str, bool]) -> list[int]:
+    """Days to expiry of the slices that fail a check, given its result by expiry."""
+    return sorted(days for days, passed in by_days(surface, passes).items() if not passed)
+
+
+def test_slices_with_butterfly_violations(surface: VolSurface):
+    assert days_failing(surface, surface.diagnostics.butterfly_free) == [7, 30, 60]
+
+
+def test_slices_with_a_wing_above_the_bound(surface: VolSurface):
+    # Rounding decides on which side of the bound the fit at 14 days ends, so
+    # that slice fails on some processors and passes on others.
+    failing = days_failing(surface, surface.diagnostics.wings_within_bound)
+
+    assert failing in ([60], [14, 60])
+
+
+def test_right_wing_slope_at_60_days(surface: VolSurface):
+    _, right = by_days(surface, surface.diagnostics.wing_slopes)[60]
+
+    assert right == pytest.approx(3.96, abs=0.005)
+
+
+# The best curves for the quotes at 14 days with the right slope held.
+@pytest.mark.parametrize(
+    ("slope", "params"),
+    [
+        (1.5, SVIParams(a=-0.067192, b=0.783879, rho=0.913561, m=0.513106, sigma=0.214118)),
+        (3.5, SVIParams(a=-0.074512, b=1.784734, rho=0.961076, m=0.565334, sigma=0.153283)),
+    ],
+)
+def test_quotes_at_14_days_do_not_settle_the_right_slope(
+    fitted_quotes: pd.DataFrame, slope: float, params: SVIParams
+):
+    quotes = fitted_quotes[fitted_quotes["days"] == 14]
+    T = quotes["T"]
+    k = np.log(quotes["strike"] / quotes["S"]) - (quotes["r"] - quotes["q"]) * T
+    curve = svi_total_variance(k, params.a, params.b, params.rho, params.m, params.sigma)
+    fit = quotes["fitted_iv"] ** 2 * T
+
+    def error(w: pd.Series) -> float:
+        """Distance from the quotes, weighted by open interest like the fit."""
+        squares = (w - quotes["iv"] ** 2 * T) ** 2
+        return float(np.sqrt(np.average(squares, weights=quotes["open_interest"])))
+
+    assert wing_slopes(params)[1] == pytest.approx(slope, abs=1e-5)
+    assert k.max() == pytest.approx(0.18, abs=0.005)
+    assert error(curve) == pytest.approx(error(fit), rel=2e-3)
 
 
 def test_quotes_at_the_price_floor(fitted_quotes: pd.DataFrame):

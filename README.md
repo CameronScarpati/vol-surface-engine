@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/CameronScarpati/vol-surface-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/CameronScarpati/vol-surface-engine/actions/workflows/ci.yml)
 
-A learning project: an end-to-end volatility surface tool that fetches live equity options data, extracts implied volatility with Newton-Raphson and Brent root-finding, calibrates per-expiry SVI parameterizations (Gatheral 2004), checks no-arbitrage conditions (Durrleman's butterfly condition and calendar-spread monotonicity) and reports violations as diagnostics, and exposes the full surface, including Dupire local vol, Greeks, and residual diagnostics, through an interactive Streamlit dashboard.
+A learning project: an end-to-end volatility surface tool that fetches live equity options data, extracts implied volatility with Newton-Raphson and Brent root-finding, calibrates per-expiry SVI parameterizations (Gatheral 2004), checks no-arbitrage conditions (Durrleman's butterfly condition, Lee's bound on the wing slopes, and calendar-spread monotonicity) and reports violations as diagnostics, and exposes the full surface, including Dupire local vol, Greeks, and residual diagnostics, through an interactive Streamlit dashboard.
 
 The Python code is split across a modular numerical engine, an interactive Streamlit dashboard, and a pytest suite. Built from scratch with a focus on numerical robustness and clean architecture. It is exploratory rather than production pricing infrastructure; see [Scope and Limitations](#scope-and-limitations).
 
@@ -16,7 +16,7 @@ flowchart LR
     clean["<b>Data pipeline</b><br/>volume and OI filters<br/>moneyness bounds<br/>bid-ask validation"]
     iv["<b>IV extraction</b><br/>Newton-Raphson<br/>Brent fallback<br/>local outlier removal"]
     svi["<b>SVI calibration</b><br/>multi-start L-BFGS-B<br/>and least squares<br/>per expiry slice"]
-    arb["<b>Arbitrage checks</b><br/>Durrleman butterfly<br/>calendar monotonicity"]
+    arb["<b>Arbitrage checks</b><br/>Durrleman butterfly<br/>Lee wing slopes<br/>calendar monotonicity"]
     dash["<b>Dashboard</b><br/>3D surface and smiles<br/>Greeks and local vol<br/>residuals and diagnostics"]
     data --> clean --> iv --> svi --> arb --> dash
 ```
@@ -45,7 +45,7 @@ The chain is generated from known smile and term-structure formulas with a fixed
 
 ![Line chart of the Durrleman condition g of k for four fitted slices. The 180 and 365 day curves stay above zero. The 30 day slice dips slightly below zero near k equal to 0.3 and the 7 day slice falls just below zero at the left end of the grid, and the butterfly check flags both.](docs/durrleman_diagnostic.png)
 
-*The butterfly diagnostic in action: g(k) for the 30-day slice dips below zero, and the check reports that violation rather than repairing the fit. On this synthetic chain the diagnostics flag butterfly violations on three of the four shortest slices (7, 30 and 60 days) and calendar-ordering violations on several adjacent pairs.*
+*The butterfly diagnostic in action: g(k) for the 30-day slice dips below zero, and the check reports that violation rather than repairing the fit. On this synthetic chain the diagnostics flag butterfly violations on three of the four shortest slices (7, 30 and 60 days), a wing slope above Lee's bound at 60 days (at 14 days the result depends on the processor) and calendar-ordering violations on several adjacent pairs.*
 
 ---
 
@@ -55,7 +55,7 @@ The chain is generated from known smile and term-structure formulas with a fixed
 |-----------|---------------|----------------|
 | **IV Extraction** | Newton-Raphson with Brenner-Subrahmanyam seed + Brent fallback; price error below $10^{-8}$ or volatility step below $10^{-10}$ | Robust convergence even in low-vega regions where naïve solvers fail |
 | **SVI Calibration** | 5-parameter raw SVI per slice; multi-start L-BFGS-B (9 starts: 1 heuristic plus 8 random, one RNG with fixed seed 42), the best three finished by least squares; OI-weighted objective | Captures smile shape with low total-variance RMSE (< 0.01 on synthetic round-trip data) while avoiding local minima |
-| **Arbitrage Diagnostics** | Durrleman butterfly condition $g(k) \geq 0$; calendar-spread $\partial w / \partial T \geq 0$ | Detects static-arbitrage violations and flags them; a butterfly-penalized refit is implemented but is not enabled in the default build (the surface is arbitrage-checked, not guaranteed arbitrage-free) |
+| **Arbitrage Diagnostics** | Durrleman butterfly condition $g(k) \geq 0$; Lee's bound on the wing slopes, $b(1 \pm \rho) \leq 2$; calendar-spread $\partial w / \partial T \geq 0$ | Detects static-arbitrage violations and flags them; a butterfly-penalized refit is implemented but is not enabled in the default build (the surface is arbitrage-checked, not guaranteed arbitrage-free) |
 | **Local Volatility** | Dupire (1994) via analytic SVI derivatives + finite-difference $\partial w / \partial T$; Gaussian-smoothed output | Estimates the instantaneous volatility implied by the fitted surface, masked to 0.02 to 0.80 and smoothed for display |
 | **Greeks** | Black-Scholes $\Delta$, $\Gamma$, $\nu$, $\Theta$ (call convention) at 80 strikes across the quoted range of each fitted expiry slice | Greeks profiles across strike for every fitted expiry, rather than per-contract point estimates |
 | **Data Pipeline** | Adaptive multi-stage filtering: volume/OI, moneyness bounds, bid-ask validation, and, after IV extraction, removal of quotes that stand off a curve through the neighbouring strikes (two side by side from about ten strikes on) | Handles noisy real-world data: wide spreads flagged, stale quotes removed |
@@ -85,7 +85,7 @@ Each expiry slice is fit to the raw SVI model (Gatheral 2004), which parameteriz
 
 $$w(k) = a + b\left[\rho(k - m) + \sqrt{(k - m)^2 + \sigma^2}\right]$$
 
-Five parameters per slice: $a$ (variance level), $b$ (wing slope), $\rho$ (skew), $m$ (translation), $\sigma$ (curvature). Calibrated via multi-start L-BFGS-B with 8 random restarts to escape local minima. The best three results are then finished by bounded least squares, because the total variances of short expiries are so small that L-BFGS-B stops before the minimum.
+Five parameters per slice: $a$ (variance level), $b$ (average wing slope), $\rho$ (skew), $m$ (translation), $\sigma$ (curvature). Calibrated via multi-start L-BFGS-B with 8 random restarts to escape local minima. The best three results are then finished by bounded least squares, because the total variances of short expiries are so small that L-BFGS-B stops before the minimum.
 </details>
 
 <details>
@@ -96,6 +96,8 @@ The surface is checked for static arbitrage via:
 **Butterfly arbitrage.** The Durrleman (2004) condition requires the risk-neutral density to be non-negative:
 
 $$g(k) = \left(1 - \frac{k w'}{2w}\right)^2 - \frac{(w')^2}{4}\left(\frac{1}{w} + \frac{1}{4}\right) + \frac{w''}{2} \geq 0 \quad \forall k$$
+
+**Wing slopes.** Far from the money, total variance may grow no faster than $2|k|$ (Lee 2004). A fitted slice grows there like a straight line, with slope $b(1 - \rho)$ on the left and $b(1 + \rho)$ on the right, so neither may exceed 2. With wing slope $\beta > 0$, $g(k)$ tends to $(4 - \beta^2)/16$, which is negative for $\beta > 2$. The butterfly check can miss this, because its grid ends at $k = \pm 0.5$. On the bundled chain the wing check flags the 60-day slice, whose right slope is 3.96. The 14-day slice passes the butterfly check, and its wing result depends on the processor: the quotes end at $k = 0.18$, curves with right slopes of 1.5 and 3.5 match them equally well, and rounding decides on which side of 2 the fit ends. A steep wing is reported and never repaired, and a slice within the bound can still have $g(k) < 0$ beyond the grid.
 
 **Calendar-spread arbitrage.** Total variance must be non-decreasing in time: $\partial w / \partial T \geq 0$.
 
@@ -165,7 +167,7 @@ vol-surface-engine/
 │   ├── data_loader.py             # Options chain fetching + cleaning
 │   ├── iv_engine.py               # Black-Scholes + Newton-Raphson and Brent IV solver
 │   ├── svi_fitter.py              # SVI calibration per expiry slice
-│   ├── arbitrage.py               # Durrleman + calendar-spread checks
+│   ├── arbitrage.py               # Durrleman, wing-slope + calendar-spread checks
 │   └── surface.py                 # Pipeline orchestrator (VolSurface)
 ├── dashboard/
 │   ├── app.py                     # Streamlit main app
@@ -177,7 +179,7 @@ vol-surface-engine/
 │       ├── greeks.py              # Greeks surface (Δ, Γ, ν, Θ)
 │       ├── local_vol.py           # Local volatility via Dupire's formula
 │       ├── residual_heatmap.py    # Strike × expiry mispricing heatmap
-│       ├── arbitrage_diag.py      # Durrleman g(k) + calendar diagnostics
+│       ├── arbitrage_diag.py      # Durrleman g(k), wing-slope + calendar diagnostics
 │       └── term_structure.py      # ATM term structure + mispricing table
 ├── scripts/
 │   ├── generate_synthetic_data.py # Synthetic data generator
@@ -221,7 +223,7 @@ vol-surface-engine/
 
 This is a personal learning project for working through the mechanics of volatility surface construction. It is exploratory rather than production pricing infrastructure, and a few things are worth stating plainly:
 
-- **Arbitrage is checked, not enforced.** The default `build_surface` pipeline fits SVI per slice and then runs `generate_diagnostics` to detect butterfly and calendar-spread violations. A butterfly-penalized refit (`fit_svi_butterfly_penalized`) exists but is not wired into the default build, so the surface is arbitrage-checked, not guaranteed arbitrage-free.
+- **Arbitrage is checked, not enforced.** The default `build_surface` pipeline fits SVI per slice and then runs `generate_diagnostics` to detect butterfly, wing-slope and calendar-spread violations. A butterfly-penalized refit (`fit_svi_butterfly_penalized`) exists but is not wired into the default build, so the surface is arbitrage-checked, not guaranteed arbitrage-free.
 - **Non-negative total variance is reported, not enforced.** `fit_svi_slice` evaluates the minimum of each fitted slice, $a + b\sigma\sqrt{1 - \rho^2}$ (Gatheral and Jacquier 2014, section 3.1), and logs a warning when it is negative; the fit is still returned. On the committed synthetic chain two of the eight slices (180 and 365 days) fail this condition: $\rho$ is on its lower bound of $-0.999$ for both, with minimum total variance $-0.0059$ and $-0.0023$ reached between $k = 10$ and $k = 11$. The fitted quotes span $k$ from $-0.25$ to $0.18$ and the butterfly check runs on $[-0.5, 0.5]$, so both slices pass that check and the negative region lies far outside the data. `fit_svi_slice` also logs a warning when a fitted parameter stops on one of its bounds, which happens on this chain at 7, 60, 90, 180 and 365 days.
 - **Accuracy numbers are on synthetic data.** The reported fit quality (R² and RMSE) comes from round-trip tests on synthetic Black-Scholes prices. RMSE is measured in total-variance space, not implied-vol points. Live yfinance chains are noisier, and fit quality on real data varies with liquidity and quote staleness.
 - **Test scope.** The integration round-trip validates the IV engine (price to IV and back), and the golden-value suite pins module-level results (Black-Scholes prices, SVI values, Durrleman diagnostics) against references computed outside the codebase. There is still no end-to-end validation of SVI calibration, interpolation, Greeks, or local vol against an independent full-pipeline ground truth.
@@ -238,6 +240,7 @@ This is a personal learning project for working through the mechanics of volatil
 4. Black, F. & Scholes, M. (1973). *The Pricing of Options and Corporate Liabilities.* Journal of Political Economy, 81(3), 637-654.
 5. Brenner, M. & Subrahmanyam, M.G. (1988). *A Simple Formula to Compute the Implied Standard Deviation.* Financial Analysts Journal, 44(5), 80-83.
 6. Dupire, B. (1994). *Pricing with a Smile.* Risk Magazine, 7(1), 18-20.
+7. Lee, R. (2004). *The Moment Formula for Implied Volatility at Extreme Strikes.* Mathematical Finance, 14(3), 469-480.
 
 ---
 

@@ -86,9 +86,11 @@ def main() -> None:
 
     # Arbitrage status
     n_bf = sum(surface.diagnostics.butterfly_free.values())
+    n_wings = sum(surface.diagnostics.wings_within_bound.values())
     total = len(surface.diagnostics.butterfly_free)
     cal_status = "PASS" if surface.diagnostics.calendar_free else "FAIL"
     print(f"\n  Butterfly-free:  {n_bf}/{total} slices")
+    print(f"  Wings in bound:  {n_wings}/{total} slices")
     print(f"  Calendar-free:   {cal_status}")
     print(f"{'=' * 60}\n")
 

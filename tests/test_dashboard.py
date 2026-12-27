@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -32,7 +33,7 @@ from dashboard.components import (
 )
 from dashboard.components.helpers import quoted_k_range
 from src import data_loader
-from src.arbitrage import durrleman_condition
+from src.arbitrage import ArbitrageDiagnostics, durrleman_condition, generate_diagnostics
 from src.svi_fitter import SVIParams, svi_total_variance
 from tests import conftest
 from tests.conftest import DIV_YIELD, RISK_FREE, make_synthetic_chain
@@ -96,6 +97,7 @@ def record(monkeypatch) -> Callable[..., MagicMock]:
         recorder.radio.side_effect = select
         recorder.selectbox.side_effect = select
         recorder.columns.side_effect = columns
+        recorder.tabs.side_effect = columns
         monkeypatch.setattr(module, "st", recorder)
         return recorder
 
@@ -498,6 +500,134 @@ def test_local_vol_line_has_a_gap_where_the_surface_has_one(record, monkeypatch)
 
     for line in recorder.plotly_chart.call_args.args[0].data:
         assert np.flatnonzero(np.isnan(line.y)).tolist() == [40, 41, 42, 43, 44]
+
+
+# ---------------------------------------------------------------------------
+# Arbitrage diagnostics
+# ---------------------------------------------------------------------------
+def shown_diagnostics(
+    recorder: MagicMock, slices: pd.DataFrame, diagnostics: Any
+) -> tuple[str, str, pd.DataFrame]:
+    """Kind and text of the only status line, and the table of the butterfly tab."""
+    arbitrage_diag.render_arbitrage_diagnostics(slices, diagnostics)
+    messages = [
+        call for call in recorder.method_calls if call[0] in ("error", "success", "warning")
+    ]
+    # The calendar tab adds one line of its own. Any other line would stand next
+    # to the status line and could contradict it.
+    assert len(messages) == 2
+    kind, (text,), _ = messages[0]
+    return kind, text, recorder.dataframe.call_args_list[0].args[0]
+
+
+def test_steep_wing_beyond_the_plotted_strikes_is_flagged(record):
+    slices = make_slices([30, 90], [0.02, 0.5], b=0.1)
+    # The right wing has slope 1.25 * 1.8 = 2.25 and g(k) < 0 only from k = 0.64.
+    slices.loc[0, ["b", "rho", "m", "sigma"]] = [1.25, 0.8, 0.5, 0.2]
+
+    kind, text, table = shown_diagnostics(
+        record(arbitrage_diag), slices, generate_diagnostics(slices)
+    )
+
+    assert kind == "error"
+    assert text.startswith("Violations flagged by the wing slope check;")
+    assert table["Status"].tolist() == ["PASS", "PASS"]
+    assert table["Wing status"].tolist() == ["FAIL", "PASS"]
+    slopes = table["Wing slopes (left / right)"].tolist()
+    assert slopes == ["0.2500 / 2.2500", "0.1000 / 0.1000"]
+
+
+def test_success_is_shown_when_every_check_passes(record):
+    slices = make_skewed_slices([30, 90])
+
+    kind, text, table = shown_diagnostics(
+        record(arbitrage_diag), slices, generate_diagnostics(slices)
+    )
+
+    assert kind == "success"
+    assert text == "No arbitrage violations detected (butterfly + wing slopes + calendar)"
+    assert table["Wing status"].tolist() == ["PASS", "PASS"]
+
+
+def test_tab_and_caption_explain_the_wing_check(record):
+    recorder = record(arbitrage_diag)
+    slices = make_skewed_slices([30, 90])
+
+    arbitrage_diag.render_arbitrage_diagnostics(slices, generate_diagnostics(slices))
+
+    assert recorder.tabs.call_args.args[0][0] == "Butterfly (Durrleman + wing slopes)"
+    caption = recorder.caption.call_args_list[0].args[0]
+    assert "Status and the ✓ or ✗ in the legend cover the strikes shown." in caption
+    assert "with a slope above 2 (Lee 2004), g(k) is negative far enough out" in caption
+
+
+@pytest.mark.parametrize(
+    ("butterfly", "wings", "calendar", "checks"),
+    [
+        (False, True, True, "butterfly check"),
+        (True, False, True, "wing slope check"),
+        (True, True, False, "calendar spread check"),
+        (True, False, False, "wing slope and calendar spread checks"),
+        (False, False, False, "butterfly, wing slope and calendar spread checks"),
+    ],
+)
+def test_status_line_names_the_failing_checks(record, butterfly, wings, calendar, checks):
+    diagnostics = ArbitrageDiagnostics(
+        butterfly_free={"0": True, "1": butterfly},
+        calendar_free=calendar,
+        wings_within_bound={"0": True, "1": wings},
+    )
+
+    recorder = record(arbitrage_diag)
+
+    kind, text, table = shown_diagnostics(recorder, make_skewed_slices([30, 90]), diagnostics)
+
+    assert kind == "error"
+    assert text == f"Violations flagged by the {checks}; details in the matching tab below"
+    assert table["Status"].tolist() == ["PASS", "PASS" if butterfly else "FAIL"]
+    assert table["Wing status"].tolist() == ["PASS", "PASS" if wings else "FAIL"]
+    lines = recorder.plotly_chart.call_args_list[0].args[0].data
+    assert [line.name for line in lines] == ["30d ✓", f"90d {'✓' if butterfly else '✗'}"]
+
+
+@pytest.mark.parametrize(
+    ("fields", "first_row"),
+    [
+        ({}, ["-", "-"]),
+        ({"wing_slopes": {}, "wings_within_bound": {}}, ["-", "-"]),
+        (
+            {"wing_slopes": {"0": (0.25, 1.5)}, "wings_within_bound": {"0": True}},
+            ["PASS", "0.2500 / 1.5000"],
+        ),
+    ],
+)
+def test_wing_check_that_did_not_run_is_not_shown_as_passed(record, fields, first_row):
+    diagnostics = SimpleNamespace(
+        butterfly_free={"0": True, "1": True},
+        calendar_free=True,
+        butterfly_violations={},
+        calendar_violation_expiries=[],
+        **fields,
+    )
+
+    kind, text, table = shown_diagnostics(
+        record(arbitrage_diag), make_skewed_slices([30, 90]), diagnostics
+    )
+
+    assert kind == "warning"
+    assert text.endswith("the wing slopes were not checked")
+    wing_columns = table[["Wing status", "Wing slopes (left / right)"]]
+    assert wing_columns.to_numpy().tolist() == [first_row, ["-", "-"]]
+
+
+def test_empty_report_is_not_shown_as_passed(record):
+    recorder = record(arbitrage_diag)
+
+    arbitrage_diag.render_arbitrage_diagnostics(make_skewed_slices([30]), ArbitrageDiagnostics())
+
+    recorder.warning.assert_called_once()
+    # The calendar tab has a success line of its own.
+    recorder.success.assert_called_once_with("No calendar-spread arbitrage detected")
 
 
 # ---------------------------------------------------------------------------

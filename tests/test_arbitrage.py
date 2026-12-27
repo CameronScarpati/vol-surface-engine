@@ -1,5 +1,7 @@
 """Tests for the Arbitrage module (Phase 4)."""
 
+from dataclasses import asdict, replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -9,9 +11,11 @@ from src.arbitrage import (
     _butterfly_penalty,
     check_butterfly_arbitrage,
     check_calendar_arbitrage,
+    check_wing_slopes,
     durrleman_condition,
     fit_svi_butterfly_penalized,
     generate_diagnostics,
+    wing_slopes,
 )
 from src.svi_fitter import SVIParams, fit_svi_slice, svi_total_variance
 
@@ -33,6 +37,10 @@ _VIOLATING_PARAMS = SVIParams(a=0.001, b=1.5, rho=-0.9, m=0.0, sigma=0.01)
 # the money: w(k) = -0.02 + 0.1 * sqrt(k^2 + 0.01) <= 0 for |k| <= sqrt(0.03).
 _NEGATIVE_VARIANCE_PARAMS = SVIParams(a=-0.02, b=0.10, rho=0.0, m=0.0, sigma=0.10)
 _NEGATIVE_VARIANCE_HALF_WIDTH = float(np.sqrt(0.03))
+
+# The right wing has slope 1.25 * 1.8 = 2.25, but total variance bends upward
+# only around m = 0.5, so g(k) stays positive up to k = 0.63.
+_STEEP_WING_PARAMS = SVIParams(a=0.02, b=1.25, rho=0.8, m=0.5, sigma=0.2)
 
 
 K_GRID = np.linspace(-0.5, 0.5, 500)
@@ -100,6 +108,59 @@ class TestCheckButterflyArbitrage:
         assert lowest < 0
         assert check_butterfly_arbitrage(K_GRID, _VIOLATING_PARAMS, tol=lowest - 1e-6) is True
         assert check_butterfly_arbitrage(K_GRID, _VIOLATING_PARAMS, tol=lowest + 1e-6) is False
+
+
+# ---------------------------------------------------------------------------
+# Wing slopes
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("params", [_AF_PARAMS, _VIOLATING_PARAMS, _STEEP_WING_PARAMS])
+class TestWingSlopes:
+    """Test the slopes against w(k) and g(k) far from the money."""
+
+    def test_slopes_are_the_growth_of_total_variance(self, params):
+        """w(k)/|k| at k = -1e6 and 1e6 gives the left and the right slope."""
+        k = np.array([-1e6, 1e6])
+        w = svi_total_variance(k, params.a, params.b, params.rho, params.m, params.sigma)
+        assert wing_slopes(params) == pytest.approx(tuple(w / np.abs(k)), abs=1e-5)
+
+    def test_slopes_give_the_limit_of_g(self, params):
+        """For a slope above 0, g(k) tends to (4 - slope^2)/16, which is negative above 2."""
+        g = durrleman_condition(np.array([-1e6, 1e6]), params)
+        limits = [(4.0 - slope**2) / 16.0 for slope in wing_slopes(params)]
+        assert g == pytest.approx(limits, abs=1e-5)
+
+
+class TestCheckWingSlopes:
+    def test_arb_free_passes(self):
+        assert check_wing_slopes(_AF_PARAMS) is True
+
+    @pytest.mark.parametrize("excess", [1e-6, 1e-9])
+    @pytest.mark.parametrize("rho", [-0.6, 0.6])
+    def test_slope_of_two_passes_and_more_fails(self, rho, excess):
+        """The steep wing, left for a negative rho, has slope 1.6 * b; the other 0.4 * b."""
+        at_bound = SVIParams(a=0.04, b=2.0 / 1.6, rho=rho, m=0.0, sigma=0.15)
+        above = replace(at_bound, b=(2.0 + excess) / 1.6)
+        assert max(wing_slopes(at_bound)) == 2.0
+        assert check_wing_slopes(at_bound) is True
+        assert check_wing_slopes(above) is False
+
+    def test_rounding_above_two_passes(self):
+        """The next number above 2 is a slope of 2 with a rounding error."""
+        params = SVIParams(a=0.04, b=float(np.nextafter(2.0, 3.0)), rho=0.0, m=0.0, sigma=0.15)
+        assert max(wing_slopes(params)) > 2.0
+        assert check_wing_slopes(params) is True
+
+    @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+    @pytest.mark.parametrize("name", ["a", "b", "rho", "m", "sigma"])
+    def test_nan_or_infinite_parameter_fails(self, name, value):
+        """Such a slice has no finite total variance, so it cannot pass."""
+        assert check_wing_slopes(replace(_AF_PARAMS, **{name: value})) is False
+
+    def test_steep_wing_passes_on_the_grid_and_fails_here(self):
+        """g(k) turns negative beyond the default grid, at k = 0.64."""
+        assert check_butterfly_arbitrage(K_GRID, _STEEP_WING_PARAMS) is True
+        assert check_butterfly_arbitrage(2.0 * K_GRID, _STEEP_WING_PARAMS) is False
+        assert check_wing_slopes(_STEEP_WING_PARAMS) is False
 
 
 # ---------------------------------------------------------------------------
@@ -319,6 +380,35 @@ class TestGenerateDiagnostics:
         diag = generate_diagnostics(df)
         assert diag.calendar_free is False
         assert len(diag.calendar_violation_expiries) > 0
+
+    def test_reports_the_wing_slopes_of_each_expiry(self):
+        """Each expiry gets its own slopes, also when the rows are not in order."""
+        df = pd.DataFrame(
+            [
+                {"expiry": "2027-01-01", "T": 1.0, **asdict(_AF_PARAMS_LONG)},
+                {"expiry": "2026-04-01", "T": 0.25, **asdict(_STEEP_WING_PARAMS)},
+            ]
+        )
+        diag = generate_diagnostics(df)
+        assert diag.wing_slopes["2026-04-01"] == pytest.approx((0.25, 2.25))
+        assert diag.wing_slopes["2027-01-01"] == pytest.approx((0.092, 0.068))
+        assert diag.wings_within_bound == {"2026-04-01": False, "2027-01-01": True}
+
+        # The result of the check on the grid does not change with the wings.
+        assert diag.butterfly_free == {"2026-04-01": True, "2027-01-01": True}
+        assert diag.butterfly_violations == {}
+
+    def test_slice_with_nan_parameters_does_not_pass(self):
+        df = self._make_slice_df()
+        df.loc[0, ["a", "b", "rho", "m", "sigma"]] = np.nan
+        diag = generate_diagnostics(df)
+        assert diag.wings_within_bound == {"2026-04-01": False, "2027-01-01": True}
+        assert diag.butterfly_free == {"2026-04-01": False, "2027-01-01": True}
+
+    def test_report_without_wing_results_can_be_built(self):
+        """The wing fields come last and have defaults."""
+        diag = ArbitrageDiagnostics({"2026-04-01": True}, True, {}, [])
+        assert (diag.wing_slopes, diag.wings_within_bound) == ({}, {})
 
 
 # ---------------------------------------------------------------------------

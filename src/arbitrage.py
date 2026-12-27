@@ -19,12 +19,26 @@ default build pipeline):
 3. **Vertical-spread arbitrage** — automatically satisfied when the
    density is non-negative (condition 1).
 
+4. **Wing slopes** (Lee 2004) — far from the money, total variance may
+   grow no faster than 2|k|.  A raw SVI slice grows like a straight line
+   there, with slope b(1 - rho) on the left and b(1 + rho) on the right,
+   so neither slope may exceed 2.  This follows from condition 1 too: in
+   a wing with slope beta > 0
+
+       g(k) -> (4 - beta^2)/16   as |k| -> infinity,
+
+   which is negative for beta > 2.  But condition 1 is checked on a finite
+   grid, and g(k) can turn negative beyond it.  The bound is necessary,
+   not sufficient: a slice within it can still have g(k) < 0.
+
 References
 ----------
 Durrleman, V. (2004). From implied to spot volatilities. PhD thesis,
     Princeton University.
 Gatheral, J. & Jacquier, A. (2014). Arbitrage-free SVI volatility
     surfaces. Quantitative Finance 14(1).
+Lee, R. (2004). The moment formula for implied volatility at extreme
+    strikes. Mathematical Finance 14(3), 469-480.
 """
 
 from __future__ import annotations
@@ -46,18 +60,24 @@ from src.svi_fitter import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "MAX_WING_SLOPE",
     "ArbitrageDiagnostics",
     "check_butterfly_arbitrage",
     "check_calendar_arbitrage",
+    "check_wing_slopes",
     "durrleman_condition",
     "fit_svi_butterfly_penalized",
     "generate_diagnostics",
+    "wing_slopes",
 ]
 
 # Default grid for checking arbitrage conditions
 _DEFAULT_K_MIN = -0.5
 _DEFAULT_K_MAX = 0.5
 _DEFAULT_K_POINTS = 500
+
+# Lee (2004): total variance in an arbitrage-free slice grows at most like 2|k|
+MAX_WING_SLOPE = 2.0
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +168,57 @@ def check_butterfly_arbitrage(
 def _passes_durrleman(g: np.ndarray, tol: float) -> bool:
     """True when every g value is defined (not NaN) and at least ``tol``."""
     return bool(np.all(~np.isnan(g) & (g >= tol)))
+
+
+# ---------------------------------------------------------------------------
+# Wing slopes
+# ---------------------------------------------------------------------------
+def wing_slopes(svi_params: SVIParams) -> tuple[float, float]:
+    """Slopes of total variance far to the left and far to the right.
+
+    w(k)/|k| tends to b(1 - rho) as k goes to minus infinity and to
+    b(1 + rho) as k goes to plus infinity.
+
+    Returns
+    -------
+    tuple[float, float]
+        Left and right slope. Both count as positive where total variance
+        rises away from the money.
+    """
+    b, rho = svi_params.b, svi_params.rho
+    return float(b * (1.0 - rho)), float(b * (1.0 + rho))
+
+
+def check_wing_slopes(
+    svi_params: SVIParams,
+    tol: float = 1e-10,
+) -> bool:
+    """Check whether both wing slopes of a slice are within Lee's bound.
+
+    A wing steeper than ``MAX_WING_SLOPE`` has g(k) < 0 far enough out,
+    whatever ``check_butterfly_arbitrage`` finds on its grid. A slice that
+    passes here can still have g(k) < 0 somewhere, so neither check
+    replaces the other.
+
+    Parameters
+    ----------
+    svi_params : SVIParams
+        Fitted SVI parameters.
+    tol : float
+        Tolerance above the bound (to handle floating-point noise).
+
+    Returns
+    -------
+    bool
+        ``True`` if neither slope is above ``MAX_WING_SLOPE`` + ``tol``. A
+        slope of exactly 2 passes. A slice with a NaN or infinite parameter
+        fails.
+    """
+    # The slopes use only b and rho. With a NaN or infinite value in another
+    # parameter they look fine, but no strike has a finite total variance.
+    if not np.isfinite(svi_params.to_array()).all():
+        return False
+    return max(wing_slopes(svi_params)) <= MAX_WING_SLOPE + tol
 
 
 # ---------------------------------------------------------------------------
@@ -360,12 +431,20 @@ def fit_svi_butterfly_penalized(
 # ---------------------------------------------------------------------------
 @dataclass
 class ArbitrageDiagnostics:
-    """Summary of arbitrage conditions for the full surface."""
+    """Summary of arbitrage conditions for the full surface.
+
+    ``butterfly_free`` is the result of the Durrleman check on the grid. A
+    slice can pass it and still have a wing steeper than Lee's bound, which
+    ``wings_within_bound`` reports. ``wing_slopes`` holds the left and the
+    right slope of each slice.
+    """
 
     butterfly_free: dict[str, bool] = field(default_factory=dict)
     calendar_free: bool = True
     butterfly_violations: dict[str, np.ndarray] = field(default_factory=dict)
     calendar_violation_expiries: list[tuple[str, str]] = field(default_factory=list)
+    wing_slopes: dict[str, tuple[float, float]] = field(default_factory=dict)
+    wings_within_bound: dict[str, bool] = field(default_factory=dict)
 
 
 def generate_diagnostics(
@@ -392,7 +471,7 @@ def generate_diagnostics(
     diag = ArbitrageDiagnostics()
     df = slice_params.sort_values("T").reset_index(drop=True)
 
-    # --- Butterfly (per slice) ---
+    # --- Butterfly and wing slopes (per slice) ---
     for _, row in df.iterrows():
         label = str(row["expiry"])
         params = SVIParams(
@@ -407,6 +486,8 @@ def generate_diagnostics(
         diag.butterfly_free[label] = is_free
         if not is_free:
             diag.butterfly_violations[label] = g
+        diag.wing_slopes[label] = wing_slopes(params)
+        diag.wings_within_bound[label] = check_wing_slopes(params)
 
     # --- Calendar spread ---
     params_list = _to_params_list(df)

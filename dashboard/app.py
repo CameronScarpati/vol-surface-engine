@@ -93,7 +93,7 @@ st.sidebar.markdown(
     "1. **Data**: options chain ingestion and cleaning\n"
     "2. **IV engine**: Newton-Raphson with Brent fallback\n"
     "3. **SVI fit**: multi-start L-BFGS-B, then least squares\n"
-    "4. **Arbitrage checks**: Durrleman and calendar diagnostics\n"
+    "4. **Arbitrage checks**: Durrleman, wing-slope and calendar diagnostics\n"
     "5. **Greeks**: BS sensitivities from the fitted surface\n"
     "6. **Local vol**: Dupire's formula"
 )
@@ -104,6 +104,7 @@ st.sidebar.markdown(
     "Gatheral (2004) · "
     "[Gatheral & Jacquier (2014)](https://doi.org/10.1080/14697688.2013.819986) · "
     "[Durrleman (2010)](https://doi.org/10.1007/s00780-009-0112-1) · "
+    "[Lee (2004)](https://doi.org/10.1111/j.0960-1627.2004.00200.x) · "
     "Dupire (1994)"
 )
 
@@ -215,8 +216,9 @@ def main() -> None:
         "Constructs an implied volatility surface by fitting the "
         "**SVI parameterization** (Gatheral 2004) to market options data, then "
         "checks **no-butterfly arbitrage** via the Durrleman (2004) condition and "
-        "**no-calendar-spread arbitrage** via total-variance monotonicity and reports "
-        "any violations as diagnostics. The fitted surface is then used to derive "
+        "Lee's (2004) bound on the wing slopes, checks **no-calendar-spread arbitrage** "
+        "via total-variance monotonicity, and reports any violations as diagnostics. "
+        "The fitted surface is then used to derive "
         "**Black-Scholes Greeks** and **Dupire local volatility**. This is a learning "
         "project, not production pricing infrastructure."
     )
@@ -370,8 +372,10 @@ def main() -> None:
             "**Arbitrage diagnostics.** Static no-arbitrage conditions checked "
             "across the surface. *Butterfly arbitrage* is checked via the "
             "Durrleman (2004) condition, which requires the risk-neutral density "
-            "to be non-negative at every strike. *Calendar-spread arbitrage* is "
-            "checked by requiring that total variance does not fall with time to expiry."
+            "to be non-negative at every strike, and via Lee's (2004) bound on the wing "
+            "slopes: far from the money, total variance may grow no faster than 2|k|. "
+            "*Calendar-spread arbitrage* is checked by requiring that total variance does "
+            "not fall with time to expiry."
         )
         render_arbitrage_diagnostics(sp, surface.diagnostics)
 

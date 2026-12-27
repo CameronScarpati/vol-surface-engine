@@ -1,8 +1,8 @@
 """
 Arbitrage diagnostics panel.
 
-Visualises the Durrleman butterfly condition g(k) per expiry and the
-calendar-spread total-variance monotonicity check.
+Visualizes the Durrleman butterfly condition g(k) and the wing slopes per
+expiry, and the calendar-spread total-variance monotonicity check.
 """
 
 from __future__ import annotations
@@ -29,22 +29,34 @@ def render_arbitrage_diagnostics(
 
     # Overall status
     all_butterfly = all(diagnostics.butterfly_free.values()) if diagnostics.butterfly_free else True
-    is_arb_free = all_butterfly and diagnostics.calendar_free
+    _, wings_within_bound = _wing_results(diagnostics)
 
-    if is_arb_free:
-        st.success("No arbitrage violations detected (butterfly + calendar)")
-    else:
-        failing = []
-        if not all_butterfly:
-            failing.append("butterfly")
-        if not diagnostics.calendar_free:
-            failing.append("calendar spread")
+    failing = []
+    if not all_butterfly:
+        failing.append("butterfly")
+    if not all(wings_within_bound.values()):
+        failing.append("wing slope")
+    if not diagnostics.calendar_free:
+        failing.append("calendar spread")
+
+    if failing:
+        *others, last = failing
+        names = f"{', '.join(others)} and {last}" if others else last
         st.error(
-            f"Violations flagged by the {' and '.join(failing)} check"
-            f"{'s' if len(failing) > 1 else ''}; details in the matching tab below"
+            f"Violations flagged by the {names} check"
+            f"{'s' if others else ''}; details in the matching tab below"
+        )
+    elif wings_within_bound and diagnostics.butterfly_free.keys() <= wings_within_bound.keys():
+        st.success("No arbitrage violations detected (butterfly + wing slopes + calendar)")
+    else:
+        st.warning(
+            "No violations flagged by the butterfly and calendar spread checks; "
+            "the wing slopes were not checked"
         )
 
-    tab_butterfly, tab_calendar = st.tabs(["Butterfly (Durrleman)", "Calendar Spread"])
+    tab_butterfly, tab_calendar = st.tabs(
+        ["Butterfly (Durrleman + wing slopes)", "Calendar Spread"]
+    )
 
     # --- Butterfly tab ---
     with tab_butterfly:
@@ -55,11 +67,25 @@ def render_arbitrage_diagnostics(
         _render_calendar(slice_params, diagnostics)
 
 
+def _wing_results(
+    diagnostics: ArbitrageDiagnostics,
+) -> tuple[dict[str, tuple[float, float]], dict[str, bool]]:
+    """Wing slopes and the result of their check, by expiry.
+
+    Both are empty for diagnostics without these fields. Streamlit can hand
+    back a surface that it cached before the fields existed.
+    """
+    return (
+        getattr(diagnostics, "wing_slopes", {}),
+        getattr(diagnostics, "wings_within_bound", {}),
+    )
+
+
 def _render_butterfly(
     slice_params: pd.DataFrame,
     diagnostics: ArbitrageDiagnostics,
 ) -> None:
-    """Durrleman condition g(k) per expiry."""
+    """Durrleman condition g(k) and wing slopes per expiry."""
     k_grid = np.linspace(-0.5, 0.5, 201)
 
     fig = go.Figure()
@@ -127,10 +153,14 @@ def _render_butterfly(
         "very large where a fitted wing approaches zero total variance. "
         "Exact per-slice minima are in the table below. A gap in a curve "
         "marks strikes where the fitted total variance is not positive; "
-        "g(k) is undefined there and the slice fails the check."
+        "g(k) is undefined there and the slice fails the check. Status and the "
+        "✓ or ✗ in the legend cover the strikes shown. Wing status covers the "
+        "slopes of total variance far beyond them: with a slope above 2 "
+        "(Lee 2004), g(k) is negative far enough out, even where Status is PASS."
     )
 
     # Summary table
+    wing_slopes, wings_within_bound = _wing_results(diagnostics)
     rows = []
     for label, is_free in diagnostics.butterfly_free.items():
         # Compute min g(k) for display
@@ -152,11 +182,18 @@ def _render_butterfly(
                     min_g_val = _min_defined(g)
                     break
 
+        wing_status = "-"
+        if label in wings_within_bound:
+            wing_status = "PASS" if wings_within_bound[label] else "FAIL"
+        slopes = [f"{slope:.4f}" for slope in wing_slopes.get(label, ())]
+
         rows.append(
             {
                 "Slice": str(label)[:10],
                 "Status": "PASS" if is_free else "FAIL",
                 "min g(k)": f"{min_g_val:.6f}",
+                "Wing status": wing_status,
+                "Wing slopes (left / right)": " / ".join(slopes) or "-",
             }
         )
     if rows:
